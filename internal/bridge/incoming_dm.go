@@ -1,5 +1,18 @@
 package bridge
 
+func (u *User) rememberServiceContact(uid int64, contact map[string]interface{}) bool {
+	options, _ := contact["options"].([]interface{})
+	for _, opt := range options {
+		if opt == "BOT" || opt == "OFFICIAL" {
+			if u != nil && AppConfig.Sync.AutoCreateDMsOnMessage {
+				u.serviceContacts.Store(uid, true)
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // Only live MAX notifications reach this check. Positive IDs alone are not
 // sufficient: MAX derives a dialog ID by XORing the two participant IDs.
 func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool {
@@ -14,6 +27,9 @@ func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool
 	msg, _ := payload["message"].(map[string]interface{})
 	sender, mid := parseMaxInt64(msg["sender"]), parseMaxInt64(msg["id"])
 	if sender <= 0 || sender == viewer || sender == MaxSystemBotUserID || viewer^sender != cid || mid == 0 || mid == last {
+		return false
+	}
+	if _, service := u.serviceContacts.Load(sender); service {
 		return false
 	}
 	if nested := parseMaxInt64(msg["chatId"]); nested != 0 && nested != cid {
@@ -37,7 +53,11 @@ func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool
 	case "REMOVED", "DELETED", "EDITED":
 		return false
 	}
-	if parseMaxInt64(msg["updateTime"]) > parseMaxInt64(msg["time"]) {
+	sent := parseMaxInt64(msg["time"])
+	if sent == 0 {
+		sent = parseMaxInt64(msg["date"])
+	}
+	if parseMaxInt64(msg["updateTime"]) > sent {
 		return false
 	}
 	text, _ := msg["text"].(string)

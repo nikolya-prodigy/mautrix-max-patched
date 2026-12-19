@@ -238,7 +238,7 @@ func TestManualPortalConfigReload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("sync: {manual_portals: true, lazy_ghosts: true, auto_create_dms_on_message: true}")
+	write("sync: {manual_portals: true, lazy_ghosts: true, auto_create_dms_on_message: true, track_ghost_usage: true}")
 	if err := LoadConfig(path); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestManualPortalConfigReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	AppConfig.Sync = SyncConfig{}
-	if err := ReloadConfig(); err != nil || !AppConfig.Sync.ManualPortals || !AppConfig.Sync.LazyGhosts || !AppConfig.Sync.AutoCreateDMsOnMessage {
+	if err := ReloadConfig(); err != nil || !AppConfig.Sync.ManualPortals || !AppConfig.Sync.LazyGhosts || !AppConfig.Sync.AutoCreateDMsOnMessage || !AppConfig.Sync.TrackGhostUsage {
 		t.Fatalf("sync policy lost after save: %+v, %v", AppConfig.Sync, err)
 	}
 	write("sync: {manual_portals: false, limit: invalid}")
@@ -258,7 +258,7 @@ func TestManualPortalConfigReload(t *testing.T) {
 		t.Fatal("auto DM setting without manual mode must not enable legacy behavior")
 	}
 	write("sync: {limit: 50}")
-	if err := ReloadConfig(); err != nil || AppConfig.Sync.useLazyGhosts() || AppConfig.Sync.AutoCreateDMsOnMessage {
+	if err := ReloadConfig(); err != nil || AppConfig.Sync.useLazyGhosts() || AppConfig.Sync.AutoCreateDMsOnMessage || AppConfig.Sync.TrackGhostUsage {
 		t.Fatalf("expected legacy defaults: %+v, %v", AppConfig.Sync, err)
 	}
 }
@@ -316,5 +316,21 @@ func TestIncomingDMPolicy(t *testing.T) {
 	defer rec.mu.Unlock()
 	if len(rec.rooms) != 1 || u.GetPortalRoom(cid) == "" || strings.Join(rec.registrations, ",") != "maxbot,max_6101" || rec.messages != 1 {
 		t.Fatalf("rooms %v registrations %v messages %d", rec.rooms, rec.registrations, rec.messages)
+	}
+}
+
+func TestIncomingDMIsolation(t *testing.T) {
+	alice, _ := setupSyncPolicyTest(t, SyncConfig{ManualPortals: true, AutoCreateDMsOnMessage: true})
+	bob := NewUser(&DBUser{MXID: "@bob:example.test", MaxViewerID: 2, IsAuthed: true}, nil)
+	const peer int64 = 7000
+	aliceChat, bobChat := peer^alice.MaxViewerID, peer^bob.MaxViewerID
+	alice.PortalIgnored[aliceChat] = true
+	payload := map[string]interface{}{"message": map[string]interface{}{"sender": peer, "id": int64(100), "attaches": []interface{}{map[string]interface{}{"_type": "PHOTO"}}}}
+	if alice.canOpenIncomingDM(aliceChat, payload) || !bob.canOpenIncomingDM(bobChat, payload) || bob.canOpenIncomingDM(aliceChat, payload) {
+		t.Fatal("dialog policy leaked across receivers")
+	}
+	processAuthPayload(context.Background(), as, bob, map[string]interface{}{"contacts": []interface{}{map[string]interface{}{"id": peer, "options": []interface{}{"BOT"}}}})
+	if bob.canOpenIncomingDM(bobChat, payload) {
+		t.Fatal("service contact allowed to auto-create a DM")
 	}
 }

@@ -212,15 +212,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		displayName := extractContactDisplayName(cMap)
 		avatarURL := extractContactAvatarURL(cMap)
 
-		isBot := false
-		if opts, ok := cMap["options"].([]interface{}); ok {
-			for _, o := range opts {
-				if oStr, ok := o.(string); ok && (oStr == "BOT" || oStr == "OFFICIAL") {
-					isBot = true
-					break
-				}
-			}
-		}
+		isBot := u.rememberServiceContact(cID, cMap)
 
 		if displayName != "" {
 			contactNames.Store(cID, displayName)
@@ -399,6 +391,7 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 	}
 
 	u.recordContactRefs([]interface{}{contactMap}, 0)
+	u.rememberServiceContact(contactID, contactMap)
 	displayName := extractContactDisplayName(contactMap)
 
 	avatarURL := extractContactAvatarURL(contactMap)
@@ -559,7 +552,7 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 	}
 
 	cType := "DIALOG"
-	if isServiceChat || hasBots || isMaxSystemBotChatIDForUser(u, chatID) {
+	if isServiceChat || hasBots || rawChatType == "BOT" || isMaxSystemBotChatIDForUser(u, chatID) {
 		cType = "BOT"
 	} else if AppConfig.Sync.ManualPortals && (rawChatType == "CHANNEL" || rawChatType == "BROADCAST") {
 		cType = rawChatType

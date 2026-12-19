@@ -84,6 +84,7 @@ type User struct {
 	SentCIDs         sync.Map // CID (int64) -> sentMessageInfo
 	ChatToUserID     sync.Map // ChatID (int64) -> UserID (int64)
 	ContactNames     sync.Map // UserID (int64) -> string
+	serviceContacts  sync.Map // known MAX bot and official user IDs
 	PendingSMSAuth   *PendingAuthInfo
 
 	// Outgoing retry queue

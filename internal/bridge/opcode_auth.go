@@ -103,6 +103,28 @@ func handleOpcodeAuth(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		return
 	}
 
+	// Resolve the viewer before deriving DM peers from the login snapshot.
+	var extractedID int64
+	if profileMap, ok := payloadMap["profile"].(map[string]interface{}); ok {
+		if idVal, ok := profileMap["id"].(int64); ok {
+			extractedID = idVal
+		} else if extVal, ok := profileMap["id"].(*maxgo.MaxExtValue); ok && extVal != nil {
+			extractedID = extVal.Value
+		}
+	}
+	if extractedID != 0 {
+		if u != nil {
+			u.mu.Lock()
+			u.MaxViewerID = extractedID
+			u.IsAuthed = true
+			if u.MaxClient != nil {
+				u.MaxClient.SetAuth(u.Token, extractedID)
+			}
+			u.mu.Unlock()
+			_ = u.SaveToDB()
+		}
+	}
+
 	pendingContactUIDs := processAuthPayload(ctx, as, u, payloadMap)
 
 	// Parse initial presence map if included in the auth payload.
@@ -136,26 +158,6 @@ func handleOpcodeAuth(ctx context.Context, u *User, pkt *maxgo.Packet) {
 					_ = globalDB.SaveContactPresence(uid, status, seenTime, now)
 				}
 			}
-		}
-	}
-	var extractedID int64
-	if profileMap, ok := payloadMap["profile"].(map[string]interface{}); ok {
-		if idVal, ok := profileMap["id"].(int64); ok {
-			extractedID = idVal
-		} else if extVal, ok := profileMap["id"].(*maxgo.MaxExtValue); ok && extVal != nil {
-			extractedID = extVal.Value
-		}
-	}
-	if extractedID != 0 {
-		if u != nil {
-			u.mu.Lock()
-			u.MaxViewerID = extractedID
-			u.IsAuthed = true
-			if u.MaxClient != nil {
-				u.MaxClient.SetAuth(u.Token, extractedID)
-			}
-			u.mu.Unlock()
-			_ = u.SaveToDB()
 		}
 	}
 	log.Printf("[MAX SESSION ONLINE!] Fully connected to MAX! (Opcode=%d)", pkt.Opcode)
@@ -229,6 +231,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				continue
 			}
 
+			user.rememberServiceContact(uid, contactMap)
 			name := extractContactDisplayName(contactMap)
 
 			var avatarURL string
