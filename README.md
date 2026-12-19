@@ -213,6 +213,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.avatar_badge` | No | Overlay MAX badge on bridged room avatars (default `true`) |
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
+| `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
@@ -250,12 +251,17 @@ Full template: [config.example.yaml](config.example.yaml).
 
 ### 2. Working with Chats & Portals
 
-When `sync.create_*` is `false` (recommended to avoid flooding your client), list your MAX dialogs with `чаты` and selectively bridge only the ones you need:
+The `sync.create_*` switches control initial sync. A new message or reaction can still open a room when those switches are off. For manual selection, set `sync.manual_portals: true` and send `чаты` to list your chats.
+
+Manual mode keeps chat metadata for the list and skips messages, reactions and history for unlinked chats, including Saved Messages. Existing links remain active. Explicit commands to open a DM, join a group or subscribe to a channel can also link rooms.
 
 - `создать 1` — bridge chat #1 from the list
 - `создать 1, 3, 5` — bridge multiple chats
 - `создать 1-4` — bridge a range of chats
 - `создать работа` — bridge by partial title match
+- `скрыть 1` — disconnect the Matrix room and keep the conversation in MAX
+
+Live messages and backfilled history in linked rooms can register a Matrix account for each sender. There is no sender cap. Existing accounts are retained. With `lazy_ghosts`, some reactions and receipts may be missing until their senders become active again after a restart.
 
 ### 3. Command Reference
 

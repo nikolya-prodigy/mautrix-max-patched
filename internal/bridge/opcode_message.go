@@ -59,8 +59,27 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	// Process attached chat object if present (new group or updated metadata).
 	if chatMap, ok := payloadMap["chat"].(map[string]interface{}); ok && chatMap != nil {
 		cID := processChatUpdate(ctx, u, chatMap)
+		if AppConfig.Sync.ManualPortals {
+			if status, _ := chatMap["status"].(string); status == "CLOSED" || status == "DELETED" || status == "LEFT" {
+				return
+			}
+			if cID != 0 && chatID != 0 && cID != chatID && cID != -chatID {
+				return
+			}
+		}
 		if chatID == 0 || (cID < 0 && chatID > 0) {
 			chatID = cID
+		}
+	}
+
+	if AppConfig.Sync.ManualPortals {
+		if chatID == 0 {
+			chatID = getSavedMessagesChatIDForUser(u)
+		}
+		// Stop before profile resolution, media handling and control events.
+		if u.GetPortalRoom(chatID) == "" {
+			u.rememberUnbridgedChat(chatID)
+			return
 		}
 	}
 
@@ -805,7 +824,10 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 		isChannel := (cType == "CHANNEL" || cType == "BROADCAST")
 
-		// Always ensure a room exists for Saved Messages.
+		// Recheck after resolving message metadata in case the user hid the room.
+		if AppConfig.Sync.ManualPortals && (existingRoomID == "" || isIgnored) {
+			return
+		}
 		if isSavedMessagesChatIDForUser(u, chatID) && existingRoomID == "" {
 			existingRoomID = getOrCreatePortalRoom(ctx, as, u, chatID, title, cType, "")
 			isIgnored = false

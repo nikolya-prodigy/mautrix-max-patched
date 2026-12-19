@@ -88,7 +88,11 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 				cType = ct
 			}
 		}
-		if cType == "GROUP" || cType == "CHANNEL" {
+		if AppConfig.Sync.ManualPortals {
+			if u.GetPortalRoom(chatID) == "" {
+				return
+			}
+		} else if cType == "GROUP" || cType == "CHANNEL" {
 			if chatID > 0 {
 				chatID = -chatID
 			}
@@ -102,6 +106,9 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 
 		pRoomID := getOrCreatePortalRoom(ctx, as, u, chatID, getContactTitleForUser(u, chatID), cType, "")
+		if pRoomID == "" && AppConfig.Sync.ManualPortals {
+			return
+		}
 		if pRoomID == "" && u != nil {
 			pRoomID = u.GetPortalRoom(chatID)
 		}
@@ -110,7 +117,7 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 
 		targetEvtID := getEventIDForMaxMsgID(msgID, pRoomID)
-		if targetEvtID == "" {
+		if targetEvtID == "" && !AppConfig.Sync.ManualPortals {
 			targetEvtID = getEventIDForMaxMsgID(msgID)
 			if pRoomID == "" {
 				pRoomID = getRoomIDForMaxMsgID(msgID)

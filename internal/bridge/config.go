@@ -38,16 +38,17 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
-	LazyGhosts bool `yaml:"lazy_ghosts,omitempty"`
-	CreateDMs      bool `yaml:"create_dms"`
-	CreateGroups   bool `yaml:"create_groups"`
-	CreateChannels bool `yaml:"create_channels"`
+	ManualPortals       bool `yaml:"manual_portals,omitempty"`
+	LazyGhosts          bool `yaml:"lazy_ghosts,omitempty"`
+	CreateDMs           bool `yaml:"create_dms"`
+	CreateGroups        bool `yaml:"create_groups"`
+	CreateChannels      bool `yaml:"create_channels"`
 	Limit               int  `yaml:"limit"`
 	InitialHistoryCount int  `yaml:"initial_history_count"`
 }
 
 func (s *SyncConfig) useLazyGhosts() bool {
-	return s.LazyGhosts
+	return s.ManualPortals || s.LazyGhosts
 }
 
 type EncryptionConfig struct {
@@ -219,50 +220,54 @@ func LoadConfig(path string) error {
 	configLock.Lock()
 	defer configLock.Unlock()
 
-	configPath = path
+	// Parse into a copy so a failed reload cannot turn off manual portals.
+	cfg := AppConfig
 
 	// Defaults
-	AppConfig.Bridge.PreserveDeletedMessages = true
-	AppConfig.Bridge.AvatarBadge = true
-	AppConfig.Bridge.DisconnectNoticeDelay = 30 * time.Second
-	AppConfig.Bridge.MaxVideoSizeMB = 50
-	AppConfig.Bridge.MaxVideoDuration = 10 * time.Minute
-	AppConfig.Sync.LazyGhosts = false
-	AppConfig.Sync.Limit = 20
-	AppConfig.Sync.InitialHistoryCount = 10
-	AppConfig.Logging.Level = "info"
-	AppConfig.Logging.Format = "console"
+	cfg.Bridge.PreserveDeletedMessages = true
+	cfg.Bridge.AvatarBadge = true
+	cfg.Bridge.DisconnectNoticeDelay = 30 * time.Second
+	cfg.Bridge.MaxVideoSizeMB = 50
+	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
+	cfg.Sync.ManualPortals = false
+	cfg.Sync.LazyGhosts = false
+	cfg.Sync.Limit = 20
+	cfg.Sync.InitialHistoryCount = 10
+	cfg.Logging.Level = "info"
+	cfg.Logging.Format = "console"
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		log.Printf("[Config] Could not read %s: %v (using defaults)", path, err)
+		log.Printf("[Config] Could not read %s: %v", path, err)
 		return err
 	}
 
-	if err := yaml.Unmarshal(data, &AppConfig); err != nil {
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		log.Printf("[Config] Error unmarshaling %s: %v", path, err)
 		return err
 	}
 
-	if AppConfig.Bridge.DisconnectNoticeDelay <= 0 {
-		AppConfig.Bridge.DisconnectNoticeDelay = 30 * time.Second
+	if cfg.Bridge.DisconnectNoticeDelay <= 0 {
+		cfg.Bridge.DisconnectNoticeDelay = 30 * time.Second
 	}
-	if AppConfig.Bridge.MaxVideoSizeMB <= 0 {
-		AppConfig.Bridge.MaxVideoSizeMB = 50
+	if cfg.Bridge.MaxVideoSizeMB <= 0 {
+		cfg.Bridge.MaxVideoSizeMB = 50
 	}
-	if AppConfig.Bridge.MaxVideoDuration <= 0 {
-		AppConfig.Bridge.MaxVideoDuration = 10 * time.Minute
+	if cfg.Bridge.MaxVideoDuration <= 0 {
+		cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	}
-	if AppConfig.Appservice.BotDeviceID == "" {
-		AppConfig.Appservice.BotDeviceID = "MAX_BRIDGE_BOT"
+	if cfg.Appservice.BotDeviceID == "" {
+		cfg.Appservice.BotDeviceID = "MAX_BRIDGE_BOT"
 	}
-	if AppConfig.Sync.Limit <= 0 {
-		AppConfig.Sync.Limit = 20
+	if cfg.Sync.Limit <= 0 {
+		cfg.Sync.Limit = 20
 	}
-	if AppConfig.Sync.InitialHistoryCount <= 0 {
-		AppConfig.Sync.InitialHistoryCount = 10
+	if cfg.Sync.InitialHistoryCount <= 0 {
+		cfg.Sync.InitialHistoryCount = 10
 	}
 
+	AppConfig = cfg
+	configPath = path
 	log.Printf("[Config] Loaded configuration from %s (preserve_deleted=%t, avatar_badge=%t, max_video=%dMB)",
 		path, AppConfig.Bridge.PreserveDeletedMessages, AppConfig.Bridge.AvatarBadge, AppConfig.Bridge.MaxVideoSizeMB)
 	return nil

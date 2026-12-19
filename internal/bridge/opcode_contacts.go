@@ -253,7 +253,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 		if AppConfig.Sync.useLazyGhosts() && cachedGhost(cID) == nil {
 			// Only a known DM may need deferred portal creation.
-			if u == nil || !AppConfig.Sync.CreateDMs {
+			if u == nil || !AppConfig.Sync.CreateDMs || AppConfig.Sync.ManualPortals {
 				continue
 			}
 		}
@@ -343,7 +343,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 					if u != nil {
 						roomID = u.GetPortalRoom(dialogCID)
 					}
-					if roomID == "" && globalDB != nil {
+					if roomID == "" && globalDB != nil && !AppConfig.Sync.ManualPortals {
 						if p, err := globalDB.GetPortalByChatID(dialogCID); err == nil && p != nil {
 							roomID = id.RoomID(p.RoomID)
 						}
@@ -357,7 +357,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 						} else {
 							setRoomTitleAvatarAndTopic(ctx, roomID, name, avURL, "")
 						}
-					} else if AppConfig.Sync.CreateDMs {
+					} else if AppConfig.Sync.CreateDMs && !AppConfig.Sync.ManualPortals {
 						log.Printf("[Opcode 32] Creating deferred portal for dialog chatID=%d partnerID=%d title=%q", dialogCID, userID, name)
 						newRoom := getOrCreatePortalRoom(ctx, as, u, dialogCID, name, "DIALOG", "")
 						if newRoom != "" {
@@ -453,7 +453,7 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 		}
 
 		roomID := u.GetPortalRoom(dialogCID)
-		if roomID == "" && globalDB != nil {
+		if roomID == "" && globalDB != nil && !AppConfig.Sync.ManualPortals {
 			if p, err := globalDB.GetPortalByChatID(dialogCID); err == nil && p != nil {
 				roomID = id.RoomID(p.RoomID)
 			}
@@ -474,7 +474,7 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 			mappedUID := val.(int64)
 			if dCID > 0 && mappedUID == userID && dCID != dialogCID {
 				rID := u.GetPortalRoom(dCID)
-				if rID == "" && globalDB != nil {
+				if rID == "" && globalDB != nil && !AppConfig.Sync.ManualPortals {
 					if p, err := globalDB.GetPortalByChatID(dCID); err == nil && p != nil {
 						rID = id.RoomID(p.RoomID)
 					}
@@ -517,7 +517,7 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 	description, _ := chatMap["description"].(string)
 	status, _ := chatMap["status"].(string)
 
-	if chatID < 0 || rawChatType == "GROUP" || rawChatType == "CHANNEL" || rawChatType == "CHAT" {
+	if chatID < 0 || rawChatType == "GROUP" || rawChatType == "CHANNEL" || rawChatType == "CHAT" || (AppConfig.Sync.ManualPortals && rawChatType == "BROADCAST") {
 		if chatID > 0 {
 			chatID = -chatID
 		}
@@ -528,11 +528,11 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 		var rID id.RoomID
 		if u != nil {
 			rID = u.GetPortalRoom(chatID)
-			if rID == "" {
+			if rID == "" && !AppConfig.Sync.ManualPortals {
 				rID = u.GetPortalRoom(-chatID)
 			}
 			u.DeletePortal(chatID)
-			if chatID < 0 {
+			if chatID < 0 && !AppConfig.Sync.ManualPortals {
 				u.DeletePortal(-chatID)
 			}
 		}
@@ -559,6 +559,8 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 	cType := "DIALOG"
 	if isServiceChat || hasBots || isMaxSystemBotChatIDForUser(u, chatID) {
 		cType = "BOT"
+	} else if AppConfig.Sync.ManualPortals && (rawChatType == "CHANNEL" || rawChatType == "BROADCAST") {
+		cType = rawChatType
 	} else if chatID < 0 || rawChatType == "GROUP" || rawChatType == "CHANNEL" || rawChatType == "CHAT" {
 		cType = "GROUP"
 	}
@@ -599,8 +601,16 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 		}
 		savedTitle = u.PortalTitles[chatID]
 		roomID = u.PortalRooms[chatID]
+		unbridged := AppConfig.Sync.ManualPortals && (roomID == "" || u.PortalIgnored[chatID])
+		if unbridged && savedTitle == "" {
+			// Include untitled chats in the selectable list.
+			u.PortalTitles[chatID] = ""
+		}
 		u.mu.Unlock()
 		u.SavePortal(chatID)
+		if unbridged {
+			return chatID
+		}
 	}
 
 	chatLink := parseMaxString(chatMap["link"])

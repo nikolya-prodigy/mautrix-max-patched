@@ -271,6 +271,9 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 			if t, ok := chatMap["type"].(string); ok && t != "" {
 				rawChatType = t
 			}
+			if AppConfig.Sync.ManualPortals && cid > 0 && isGroupChatType(rawChatType) {
+				cid = -cid
+			}
 			if optMap, ok := chatMap["options"].(map[string]interface{}); ok && optMap["SERVICE_CHAT"] == true {
 				rawChatType = "BOT"
 			}
@@ -293,13 +296,15 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				myViewerID = user.MaxViewerID
 			}
 
-			skipMembers := AppConfig.Sync.useLazyGhosts() && (cid < 0 || isGroupChatType(rawChatType))
+			participants, _ := chatMap["participants"].(map[string]interface{})
+			skipMembers := AppConfig.Sync.useLazyGhosts() && (cid < 0 || isGroupChatType(rawChatType) || len(participants) > 2)
+			resolveMembers := !AppConfig.Sync.ManualPortals || user.GetPortalRoom(cid) != ""
 			if title == "" && isGroupOrChannel && !skipMembers {
 				title = formatGroupParticipantsTitle(chatMap, myViewerID)
 			}
 
-			if parts, ok := chatMap["participants"].(map[string]interface{}); ok && !skipMembers {
-				for partKey := range parts {
+			if !skipMembers {
+				for partKey := range participants {
 					partUID, _ := strconv.ParseInt(partKey, 10, 64)
 					if partUID != 0 && (myViewerID == 0 || partUID != myViewerID) {
 						if cid > 0 {
@@ -308,7 +313,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 								user.ChatToUserID.Store(cid, partUID)
 							}
 						}
-						if !seenPendingUIDs[partUID] {
+						if !seenPendingUIDs[partUID] && resolveMembers {
 							seenPendingUIDs[partUID] = true
 							pendingContactUIDs = append(pendingContactUIDs, partUID)
 						}
@@ -432,7 +437,14 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					if chatType != "" {
 						user.PortalChatTypes[cid] = chatType
 					}
+					if AppConfig.Sync.ManualPortals && user.PortalTitles[cid] == "" {
+						// Keep untitled dialogs selectable in the chat list.
+						user.PortalTitles[cid] = title
+					}
 					targetRoomID, hasRoom = user.PortalRooms[cid]
+					if AppConfig.Sync.ManualPortals && user.PortalIgnored[cid] {
+						targetRoomID, hasRoom = "", false
+					}
 					user.mu.Unlock()
 					user.SavePortal(cid)
 				}
@@ -459,7 +471,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 						shouldCreate = AppConfig.Sync.CreateGroups
 					}
 					
-					if shouldCreate {
+					if shouldCreate && !AppConfig.Sync.ManualPortals {
 						log.Printf("[AuthPayload] Creating portal for group chatID=%d title=%q type=%q", cid, title, chatType)
 						if chatType == "" {
 							chatType = "CHAT"
@@ -530,7 +542,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 						user.SavePortal(cid)
 					}
 
-					if contactTitle == "" && partnerID > 0 && !seenPendingUIDs[partnerID] {
+					if contactTitle == "" && partnerID > 0 && !seenPendingUIDs[partnerID] && resolveMembers {
 						seenPendingUIDs[partnerID] = true
 						pendingContactUIDs = append(pendingContactUIDs, partnerID)
 					}
@@ -539,7 +551,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					if user != nil {
 						hasRoom = user.GetPortalRoom(cid) != ""
 					}
-					if !hasRoom && AppConfig.Sync.CreateDMs {
+					if !hasRoom && AppConfig.Sync.CreateDMs && !AppConfig.Sync.ManualPortals {
 						if contactTitle != "" {
 							log.Printf("[AuthPayload] Creating portal for dialog chatID=%d partnerID=%d title=%q", cid, partnerID, contactTitle)
 							getOrCreatePortalRoom(ctx, as, user, cid, contactTitle, "DIALOG", "")
@@ -552,8 +564,8 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 
 		}
 
-		// Prune stale portal entries for groups/channels the user left in MAX.
-		if user != nil {
+		// A partial login snapshot must not revoke a manual approval.
+		if user != nil && !AppConfig.Sync.ManualPortals {
 			var candidatesToDelete []int64
 			type roomToClean struct {
 				roomID id.RoomID

@@ -28,6 +28,9 @@ func getSortedChatEntries(u *User) (groups, direct, bots []chatEntry) {
 	}
 	portalRooms := make(map[int64]id.RoomID, len(u.PortalRooms))
 	for cid, rid := range u.PortalRooms {
+		if AppConfig.Sync.ManualPortals && u.PortalIgnored[cid] {
+			continue
+		}
 		portalRooms[cid] = rid
 	}
 	portalTypes := make(map[int64]string, len(u.PortalChatTypes))
@@ -105,6 +108,9 @@ func getSortedChatEntries(u *User) (groups, direct, bots []chatEntry) {
 			}
 			if isSavedMessagesChatIDForUser(u, list[j].id) {
 				return false
+			}
+			if list[i].title == list[j].title {
+				return list[i].id < list[j].id
 			}
 			return list[i].title < list[j].title
 		})
@@ -190,7 +196,7 @@ func parseChatTargets(u *User, arg string) []int64 {
 			addID(cid)
 			return targets
 		}
-		if _, exists := u.PortalTitles[-cid]; exists {
+		if _, exists := u.PortalTitles[-cid]; exists && !AppConfig.Sync.ManualPortals {
 			addID(-cid)
 			return targets
 		}
@@ -262,4 +268,25 @@ func splitArgsRespectingQuotes(s string) []string {
 	return args
 }
 
-
+// rememberUnbridgedChat makes a new chat selectable without importing its
+// messages or looking up members. A packet may contain only a chat ID.
+func (u *User) rememberUnbridgedChat(chatID int64) {
+	if chatID == 0 {
+		return
+	}
+	u.mu.Lock()
+	if _, known := u.PortalTitles[chatID]; known || u.PortalIgnored[chatID] {
+		u.mu.Unlock()
+		return
+	}
+	u.PortalTitles[chatID] = ""
+	if u.PortalChatTypes[chatID] == "" {
+		if chatID < 0 {
+			u.PortalChatTypes[chatID] = "GROUP"
+		} else {
+			u.PortalChatTypes[chatID] = "DIALOG"
+		}
+	}
+	u.mu.Unlock()
+	u.SavePortal(chatID)
+}

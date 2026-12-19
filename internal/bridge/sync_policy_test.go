@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -139,5 +141,119 @@ func TestDefaultGhostPolicy(t *testing.T) {
 	defer rec.mu.Unlock()
 	if len(rec.registrations) != 1 || rec.registrations[0] != "max_6002" {
 		t.Fatalf("registrations %v", rec.registrations)
+	}
+}
+
+func TestManualPortalsBlockPassiveEvents(t *testing.T) {
+	// Manual mode wins over the individual automatic creation switches.
+	u, rec := setupSyncPolicyTest(t, SyncConfig{ManualPortals: true, CreateDMs: true, CreateGroups: true, CreateChannels: true})
+	ctx := context.Background()
+	chats := []interface{}{
+		map[string]interface{}{"id": int64(-55), "type": "GROUP", "title": "Private group"},
+		map[string]interface{}{"id": int64(56), "type": "BROADCAST", "title": "Channel"},
+		map[string]interface{}{"id": int64(57), "type": "DIALOG"},
+		map[string]interface{}{"id": int64(1), "type": "DIALOG"},
+	}
+	if got := processAuthPayload(ctx, as, u, map[string]interface{}{"chats": chats}); len(got) != 0 {
+		t.Fatalf("queued %v", got)
+	}
+	for _, cid := range []int64{-55, -56, 57, 1, 0, -58, 59} {
+		handleOpcodeMessage(ctx, u, &maxgo.Packet{Payload: map[string]interface{}{
+			"chatId": cid, "message": map[string]interface{}{"sender": int64(80), "id": int64(888), "text": "Example"},
+		}})
+		handleOpcodeReaction(ctx, u, &maxgo.Packet{Payload: map[string]interface{}{
+			"chatId": cid, "messageId": int64(888), "senderId": int64(80), "reactionInfo": map[string]interface{}{"yourReaction": "+"},
+		}})
+	}
+	processHistoryResponse(ctx, u, -55, "", &maxgo.Packet{Payload: map[string]interface{}{"messages": []interface{}{
+		map[string]interface{}{"sender": int64(80), "id": int64(888), "text": "Example"},
+	}}})
+	handleOpcodeMessage(ctx, u, &maxgo.Packet{Payload: map[string]interface{}{
+		"chat":    map[string]interface{}{"id": int64(60), "type": "CHANNEL", "title": "News"},
+		"message": map[string]interface{}{"sender": int64(80), "id": int64(889), "text": "News"},
+	}})
+	u.RebuildChatListIndex()
+	for _, cid := range []int64{-55, -56, 57, 1, -58, 59, -60} {
+		found := false
+		for _, listed := range u.ChatListIndex {
+			if cid == listed {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("chat %d missing from %v", cid, u.ChatListIndex)
+		}
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.registrations) != 0 || len(rec.rooms) != 0 || rec.messages != 0 {
+		t.Fatalf("registrations %v, rooms %v, messages %d", rec.registrations, rec.rooms, rec.messages)
+	}
+}
+
+func TestManualPortalApprovalSurvivesReload(t *testing.T) {
+	u, rec := setupSyncPolicyTest(t, SyncConfig{ManualPortals: true})
+	ctx := context.Background()
+	db := initTestDB(t)
+	u.DB = db
+	u.rememberUnbridgedChat(-55)
+	u.rememberUnbridgedChat(55)
+	rid := openPortalRoom(ctx, as, u, -55, "My group", "GROUP", "")
+	if rid == "" {
+		t.Fatal("explicit creation failed")
+	}
+	t.Cleanup(func() { DeleteRoomChatIDMapping(rid); clearRoomMsgMappings(rid) })
+	reloaded := NewUser(&DBUser{MXID: u.MXID, MaxViewerID: 1}, db)
+	processAuthPayload(ctx, as, reloaded, map[string]interface{}{"chats": []interface{}{}})
+	if reloaded.GetPortalRoom(-55) != rid || reloaded.GetPortalRoom(55) != "" {
+		t.Fatal("approval lost or applied to another chat")
+	}
+	other := NewUser(&DBUser{MXID: "@bob:example.test", MaxViewerID: 2}, db)
+	if getOrCreatePortalRoom(ctx, as, other, -55, "Test", "GROUP", "") != "" {
+		t.Fatal("another user inherited the room")
+	}
+	reloaded.PortalIgnored[-55] = true
+	reloaded.SavePortal(-55)
+	hidden := NewUser(&DBUser{MXID: u.MXID, MaxViewerID: 1}, db)
+	if hidden.GetPortalRoom(-55) != "" {
+		t.Fatal("hidden room reactivated")
+	}
+	handleOpcodeReaction(ctx, hidden, &maxgo.Packet{Payload: map[string]interface{}{"chatId": int64(-55), "messageId": int64(123)}})
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.rooms) != 1 {
+		t.Fatalf("room creations %v", rec.rooms)
+	}
+}
+
+func TestManualPortalConfigReload(t *testing.T) {
+	oldCfg, oldPath := AppConfig, configPath
+	t.Cleanup(func() { AppConfig, configPath = oldCfg, oldPath })
+	AppConfig = Config{}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sync: {manual_portals: true, lazy_ghosts: true}")
+	if err := LoadConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConfig(""); err != nil {
+		t.Fatal(err)
+	}
+	AppConfig.Sync = SyncConfig{}
+	if err := ReloadConfig(); err != nil || !AppConfig.Sync.ManualPortals || !AppConfig.Sync.LazyGhosts {
+		t.Fatalf("sync policy lost after save: %+v, %v", AppConfig.Sync, err)
+	}
+	write("sync: {manual_portals: false, limit: invalid}")
+	if err := ReloadConfig(); err == nil || !AppConfig.Sync.ManualPortals {
+		t.Fatalf("failed reload changed the sync policy: %+v, %v", AppConfig.Sync, err)
+	}
+	write("sync: {limit: 50}")
+	if err := ReloadConfig(); err != nil || AppConfig.Sync.useLazyGhosts() {
+		t.Fatalf("expected legacy defaults: %+v, %v", AppConfig.Sync, err)
 	}
 }

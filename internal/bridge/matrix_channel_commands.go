@@ -492,7 +492,7 @@ func handleCreatedChat(ctx context.Context, u *User, replyRoom id.RoomID, chat *
 		u.SavePortal(cid)
 	}
 
-	portalRoom := getOrCreatePortalRoom(ctx, as, u, cid, chat.Title, chat.Type, chat.Description)
+	portalRoom := openPortalRoom(ctx, as, u, cid, chat.Title, chat.Type, chat.Description)
 	if portalRoom != "" {
 		var targetMXID id.UserID
 		if u != nil {

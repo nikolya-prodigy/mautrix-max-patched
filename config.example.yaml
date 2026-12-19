@@ -50,6 +50,8 @@ max:
   app_version: ""
 
 sync:
+  # Only bridge explicitly opened chats. Overrides create_* and implies lazy_ghosts.
+  manual_portals: false
   # Register senders on demand instead of importing contacts and group members.
   lazy_ghosts: false
   create_dms: false

@@ -288,6 +288,9 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 	u.mu.RLock()
 	portalMap := make(map[int64]id.RoomID, len(u.PortalRooms))
 	for cid, rid := range u.PortalRooms {
+		if AppConfig.Sync.ManualPortals && u.PortalIgnored[cid] {
+			continue
+		}
 		portalMap[cid] = rid
 	}
 	u.mu.RUnlock()
@@ -330,7 +333,17 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 
 
 
+// Background events may use an existing portal but must never discover one
+// by alias, repair it or create it when manual approval is enabled.
 func getOrCreatePortalRoom(ctx context.Context, as *appservice.AppService, user *User, chatID int64, title string, chatType string, topic string) id.RoomID {
+	if AppConfig.Sync.ManualPortals {
+		return user.GetPortalRoom(chatID)
+	}
+	return openPortalRoom(ctx, as, user, chatID, title, chatType, topic)
+}
+
+// openPortalRoom is called directly only for explicit user actions.
+func openPortalRoom(ctx context.Context, as *appservice.AppService, user *User, chatID int64, title string, chatType string, topic string) id.RoomID {
 	if user == nil {
 		log.Printf("[getOrCreatePortalRoom ERROR] Cannot create portal room for nil user (chatID=%d, title=%q)", chatID, title)
 		return ""

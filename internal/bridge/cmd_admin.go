@@ -176,6 +176,8 @@ func handleAdminCommands(c *commandContext) bool {
 • <code>макс_видео_мб</code>: <b>%d МБ</b><br/>
 • <code>макс_видео_время</code>: <b>%s</b><br/><br/>
 <b>Синхронизация чатов:</b><br/>
+• <code>manual_portals</code> (только через YAML): %s<br/>
+• <code>lazy_ghosts</code> (фактически): %s<br/>
 • <code>авто_создавать_лс</code>: %s<br/>
 • <code>авто_создавать_группы</code>: %s<br/>
 • <code>авто_создавать_каналы</code>: %s<br/>
@@ -195,6 +197,8 @@ func handleAdminCommands(c *commandContext) bool {
 				cfg.Bridge.DisconnectNoticeDelay,
 				cfg.Bridge.MaxVideoSizeMB,
 				cfg.Bridge.MaxVideoDuration,
+				formatBool(cfg.Sync.ManualPortals),
+				formatBool(cfg.Sync.useLazyGhosts()),
 				formatBool(cfg.Sync.CreateDMs),
 				formatBool(cfg.Sync.CreateGroups),
 				formatBool(cfg.Sync.CreateChannels),

@@ -23,6 +23,9 @@ func handleOpcodeReadReceipt(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		payloadMap["chatId"], payloadMap["userId"], chatID, userID, setAsUnread)
 
 	if chatID != 0 && userID != 0 && !setAsUnread {
+		if AppConfig.Sync.ManualPortals && u.GetPortalRoom(chatID) == "" {
+			return
+		}
 		var roomID id.RoomID
 		var lastEventID id.EventID
 		var lastMsgID int64

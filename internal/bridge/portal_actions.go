@@ -251,7 +251,7 @@ func handleJoinChatLink(ctx context.Context, user *User, roomID id.RoomID, linkA
 		user.SavePortal(cid)
 	}
 
-	portalRoom := getOrCreatePortalRoom(ctx, as, user, cid, title, chatType, description)
+	portalRoom := openPortalRoom(ctx, as, user, cid, title, chatType, description)
 	if portalRoom != "" {
 		var targetMXID id.UserID
 		if user != nil {
@@ -320,7 +320,7 @@ func handleOpcodeChatDeleteOrLeave(ctx context.Context, u *User, pkt *maxgo.Pack
 
 	if u != nil {
 		rID := u.GetPortalRoom(chatID)
-		if rID == "" {
+		if rID == "" && !AppConfig.Sync.ManualPortals {
 			rID = u.GetPortalRoom(-chatID)
 		}
 

@@ -149,7 +149,7 @@ func (u *User) loadPortals() {
 	for _, p := range portals {
 		u.PortalRooms[p.ChatID] = p.RoomID
 		SetRoomChatIDMapping(p.RoomID, p.ChatID)
-		if p.Title != "" {
+		if p.Title != "" || AppConfig.Sync.ManualPortals {
 			u.PortalTitles[p.ChatID] = p.Title
 		}
 		if p.Avatar != "" {
@@ -224,6 +224,13 @@ func (u *User) GetPortalRoom(chatID int64) id.RoomID {
 	}
 	u.mu.RLock()
 	defer u.mu.RUnlock()
+	if AppConfig.Sync.ManualPortals {
+		// A DM and a group with opposite IDs are separate approvals.
+		if u.PortalIgnored[chatID] {
+			return ""
+		}
+		return u.PortalRooms[chatID]
+	}
 	if rid, ok := u.PortalRooms[chatID]; ok && rid != "" {
 		return rid
 	}
@@ -384,44 +391,30 @@ func (u *User) SavePortal(chatID int64) {
 }
 
 func (u *User) DeletePortal(chatID int64) {
-	u.mu.Lock()
-	rID := u.PortalRooms[chatID]
-	delete(u.PortalRooms, chatID)
-	delete(u.PortalTitles, chatID)
-	delete(u.PortalAvatars, chatID)
-	delete(u.PortalBadgedAvatars, chatID)
-	delete(u.PortalAvatarHashes, chatID)
-	delete(u.PortalTopics, chatID)
-	delete(u.PortalChatTypes, chatID)
-	delete(u.PortalFirstMsgID, chatID)
-	delete(u.PortalLastMsgID, chatID)
-	delete(u.PortalIgnored, chatID)
-
-	negID := -chatID
-	if rIDNeg := u.PortalRooms[negID]; rIDNeg != "" {
-		if rID == "" {
-			rID = rIDNeg
-		}
-		DeleteRoomChatIDMapping(rIDNeg)
+	ids := []int64{chatID}
+	if !AppConfig.Sync.ManualPortals {
+		ids = append(ids, -chatID)
 	}
-	delete(u.PortalRooms, negID)
-	delete(u.PortalTitles, negID)
-	delete(u.PortalAvatars, negID)
-	delete(u.PortalBadgedAvatars, negID)
-	delete(u.PortalTopics, negID)
-	delete(u.PortalChatTypes, negID)
-	delete(u.PortalFirstMsgID, negID)
-	delete(u.PortalLastMsgID, negID)
-	delete(u.PortalIgnored, negID)
+	u.mu.Lock()
+	for _, cid := range ids {
+		DeleteRoomChatIDMapping(u.PortalRooms[cid])
+		delete(u.PortalRooms, cid)
+		delete(u.PortalTitles, cid)
+		delete(u.PortalAvatars, cid)
+		delete(u.PortalBadgedAvatars, cid)
+		delete(u.PortalAvatarHashes, cid)
+		delete(u.PortalTopics, cid)
+		delete(u.PortalChatTypes, cid)
+		delete(u.PortalFirstMsgID, cid)
+		delete(u.PortalLastMsgID, cid)
+		delete(u.PortalIgnored, cid)
+	}
 	u.mu.Unlock()
 
-	if rID != "" {
-		DeleteRoomChatIDMapping(rID)
-	}
-
 	if u.DB != nil {
-		_ = u.DB.DeletePortal(chatID, u.MXID)
-		_ = u.DB.DeletePortal(negID, u.MXID)
+		for _, cid := range ids {
+			_ = u.DB.DeletePortal(cid, u.MXID)
+		}
 	}
 }
 
@@ -786,6 +779,9 @@ func (u *User) RebuildChatListIndex() {
 	for _, item := range groups {
 		newIndex = append(newIndex, item.id)
 	}
+	for _, item := range direct {
+		newIndex = append(newIndex, item.id)
+	}
 	for _, item := range bots {
 		newIndex = append(newIndex, item.id)
 	}
@@ -822,12 +818,17 @@ func (u *User) RunPostAuthSync(ctx context.Context, pendingContactUIDs []int64) 
 	}
 	ensureSpaceAndPortalsForUser(ctx, u, false)
 	cleanupSelfGhostsForUser(ctx, u)
-	resolveUnresolvedGhosts(ctx)
+	if !AppConfig.Sync.useLazyGhosts() {
+		resolveUnresolvedGhosts(ctx)
+	}
 
 	u.mu.RLock()
 	client := u.MaxClient
 	portalCIDs := make([]int64, 0, len(u.PortalRooms))
 	for cid, roomID := range u.PortalRooms {
+		if AppConfig.Sync.ManualPortals && u.PortalIgnored[cid] {
+			continue
+		}
 		if cid != 0 && (!AppConfig.Sync.useLazyGhosts() || roomID != "") {
 			portalCIDs = append(portalCIDs, cid)
 		}

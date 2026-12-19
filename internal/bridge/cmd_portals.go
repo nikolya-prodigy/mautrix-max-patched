@@ -55,7 +55,7 @@ func handlePortalCommands(c *commandContext) bool {
 
 		sendEncryptedNotice(ctx, evt.RoomID, fmt.Sprintf("Создаю комнату для <b>%s</b>...", pending.ContactName))
 		go func(p *PendingSearchResult, dID int64, targetUser *User) {
-			pRoomID := getOrCreatePortalRoom(context.Background(), as, targetUser, dID, p.ContactName, "DIALOG", "")
+			pRoomID := openPortalRoom(context.Background(), as, targetUser, dID, p.ContactName, "DIALOG", "")
 			if pRoomID != "" {
 				if AppConfig.Bridge.AvatarBadge {
 					go SetBadgedRoomAvatar(context.Background(), as, dID, p.AvatarURL, p.ContactName, pRoomID)
@@ -138,7 +138,9 @@ func handlePortalCommands(c *commandContext) bool {
 				u.SavePortal(cID)
 			}
 			title := getContactTitle(cID)
-			cleanSinglePortalRoom(ctx, rID, cID, true)
+			if rID != "" {
+				cleanSinglePortalRoom(ctx, rID, cID, true)
+			}
 			sendEncryptedNotice(ctx, evt.RoomID, fmt.Sprintf("Комната <b>«%s»</b> скрыта из Matrix (переписка в MAX сохранена).", title))
 		}
 		return true
@@ -661,7 +663,7 @@ func handlePortalCommands(c *commandContext) bool {
 				u.SavePortal(cID)
 			}
 
-			portalRoom := getOrCreatePortalRoom(ctx, as, u, cID, title, cType, "")
+			portalRoom := openPortalRoom(ctx, as, u, cID, title, cType, "")
 			if portalRoom != "" {
 				if AppConfig.Bridge.AvatarBadge {
 					go SetBadgedRoomAvatar(ctx, as, cID, avatar, title, portalRoom)
@@ -953,7 +955,7 @@ func handleDialogCommand(ctx context.Context, u *User, roomID id.RoomID, arg str
 	sendEncryptedNotice(ctx, roomID, fmt.Sprintf("Создаю диалог с пользователем <b>«%s»</b>...", realName))
 
 	go func(targetUser *User, dID int64, cName string, avURL string, contactID int64) {
-		pRoomID := getOrCreatePortalRoom(context.Background(), as, targetUser, dID, cName, "DIALOG", "")
+		pRoomID := openPortalRoom(context.Background(), as, targetUser, dID, cName, "DIALOG", "")
 		if pRoomID != "" {
 			if targetUser != nil {
 				disableCallsInRoom(context.Background(), pRoomID, targetUser.MXID)

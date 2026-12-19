@@ -70,6 +70,10 @@ func handleOpcodeIncomingCall(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		roomID = u.GetPortalRoom(chatID)
 	}
 
+	if AppConfig.Sync.ManualPortals && roomID == "" {
+		return
+	}
+
 	callerName := ""
 	if callerID != 0 {
 		callerName, _ = resolveContactProfileForUser(ctx, u, callerID)

@@ -32,7 +32,7 @@ func syncChatMapMetadata(ctx context.Context, u *User, payloadMap map[string]int
 	var rID id.RoomID
 	if u != nil {
 		rID = u.GetPortalRoom(targetCID)
-		if rID == "" && targetCID < 0 {
+		if rID == "" && targetCID < 0 && !AppConfig.Sync.ManualPortals {
 			rID = u.GetPortalRoom(-targetCID)
 		}
 	}
@@ -110,6 +110,9 @@ func processHistoryResponse(ctx context.Context, u *User, requestedChatID int64,
 		return
 	}
 
+	if AppConfig.Sync.ManualPortals && u.GetPortalRoom(targetChatID) == "" {
+		return
+	}
 	unlockChat := lockUserChat(u, targetChatID)
 	defer unlockChat()
 
@@ -149,6 +152,14 @@ func processHistoryResponse(ctx context.Context, u *User, requestedChatID int64,
 			if isSavedMessagesChatIDForUser(u, dialogChatID) {
 				if sID := getSavedMessagesChatIDForUser(u); sID != 0 {
 					dialogChatID = sID
+				}
+			}
+			if AppConfig.Sync.ManualPortals {
+				if targetChatID < 0 && dialogChatID == -targetChatID {
+					dialogChatID = targetChatID
+				}
+				if dialogChatID != targetChatID {
+					continue
 				}
 			}
 			if dialogChatID == 0 {
@@ -349,7 +360,7 @@ func handleOpcodeSendResponse(ctx context.Context, u *User, pkt *maxgo.Packet) {
 					u.SavePortal(newChatID)
 				}
 
-				pRoomID := getOrCreatePortalRoom(ctx, as, u, newChatID, pending.ContactName, "DIALOG", "")
+				pRoomID := openPortalRoom(ctx, as, u, newChatID, pending.ContactName, "DIALOG", "")
 				if pRoomID != "" {
 					if AppConfig.Bridge.AvatarBadge {
 						go SetBadgedRoomAvatar(ctx, as, newChatID, pending.AvatarURL, pending.ContactName, pRoomID)
