@@ -1039,6 +1039,9 @@ func ensureGhostInRoom(ctx context.Context, ghost *appservice.IntentAPI, roomID 
 		log.Printf("[Ghost] EnsureJoined %s in %s: %v", ghost.UserID, roomID, err)
 	} else {
 		ghostRoomMembership.Store(membershipKey, true)
+		if targetID > 0 && AppConfig.Sync.TrackGhostUsage && globalDB != nil {
+			globalDB.recordGhostJoin(targetID, roomID)
+		}
 		debugLog("[Ghost] Ghost %s joined room %s", ghost.UserID, roomID)
 	}
 }

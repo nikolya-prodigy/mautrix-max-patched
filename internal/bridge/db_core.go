@@ -244,7 +244,17 @@ func (d *Database) createSchema() error {
 		);`
 	}
 
-	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery} {
+	// Keep ownership separate from the shared profile cache. A lookup alone
+	// is not proof that a user was registered or joined a portal.
+	const refsQuery = `CREATE TABLE IF NOT EXISTS max_ghost_refs (
+		user_id BIGINT NOT NULL,
+		receiver_mxid TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		chat_id BIGINT NOT NULL,
+		room_id TEXT NOT NULL,
+		PRIMARY KEY (user_id, receiver_mxid, kind, chat_id, room_id)
+	)`
+	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery, refsQuery} {
 		if _, err := d.db.Exec(q); err != nil {
 			return fmt.Errorf("query error (%s): %w", q, err)
 		}

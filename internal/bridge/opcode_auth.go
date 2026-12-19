@@ -195,6 +195,19 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 		log.Printf("[AuthPayload ERROR] Cannot process auth payload for nil user")
 		return nil
 	}
+	if contacts, ok := payload["contacts"].([]interface{}); ok && AppConfig.Sync.TrackGhostUsage {
+		user.mu.RLock()
+		viewer := user.MaxViewerID
+		user.mu.RUnlock()
+		if profile, ok := payload["profile"].(map[string]interface{}); ok && parseMaxInt64(profile["id"]) > 0 {
+			viewer = parseMaxInt64(profile["id"])
+		}
+		user.recordContactRefs(contacts, viewer)
+	} else if _, login := payload["profile"]; login {
+		// Do not rely on stale snapshots after tracking was disabled or
+		// a fresh login did not provide contacts.
+		user.invalidateContactSnapshot()
+	}
 	var pendingContactUIDs []int64
 	// Extract contacts from payload.
 	if contactsSlice, ok := payload["contacts"].([]interface{}); ok {

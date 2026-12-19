@@ -22,7 +22,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY pkg ./pkg
 
-RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /build/mautrix-max-bin ./cmd/mautrix-max
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /build/mautrix-max-bin ./cmd/mautrix-max \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /build/max-cleanup ./cmd/max-cleanup
 
 # --- Stage 2: Runtime Container ---
 FROM debian:bookworm-slim
@@ -50,6 +51,8 @@ ENV LC_ALL=ru_RU.UTF-8
 WORKDIR /app
 
 COPY --from=builder --chown=mautrix:mautrix /build/mautrix-max-bin /app/mautrix-max
+
+COPY --from=builder --chown=mautrix:mautrix /build/max-cleanup /app/max-cleanup
 
 USER mautrix
 

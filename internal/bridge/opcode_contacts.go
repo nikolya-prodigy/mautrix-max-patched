@@ -193,6 +193,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	}
 
 	contactList, _ := payloadMap["contacts"].([]interface{})
+	u.recordContactRefs(contactList, 0)
 	log.Printf("[MAX Sync] Received %d contacts from Opcode 32", len(contactList))
 	for _, item := range contactList {
 		cMap, ok := item.(map[string]interface{})
@@ -397,6 +398,7 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 		return
 	}
 
+	u.recordContactRefs([]interface{}{contactMap}, 0)
 	displayName := extractContactDisplayName(contactMap)
 
 	avatarURL := extractContactAvatarURL(contactMap)

@@ -38,6 +38,7 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
+	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
 	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
 	ManualPortals          bool `yaml:"manual_portals,omitempty"`
 	LazyGhosts             bool `yaml:"lazy_ghosts,omitempty"`
@@ -232,6 +233,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.ManualPortals = false
 	cfg.Sync.AutoCreateDMsOnMessage = false
+	cfg.Sync.TrackGhostUsage = false
 	cfg.Sync.LazyGhosts = false
 	cfg.Sync.Limit = 20
 	cfg.Sync.InitialHistoryCount = 10

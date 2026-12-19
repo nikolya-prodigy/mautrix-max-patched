@@ -215,6 +215,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
+| `sync.track_ghost_usage` | No | Record contact, owner and room IDs for optional cleanup checks. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
@@ -328,6 +329,23 @@ Only a live message from the other participant can open a DM. Login, history, re
 | `очистить-все` / `удалить-все` | Soft-clear or purge all portal rooms |
 
 ---
+
+## Reviewing unused MAX ghosts
+
+This branch includes a standalone PostgreSQL and Synapse tool, `max-cleanup`. Enable `sync.track_ghost_usage: true` **before the first login**. The `max_ghost_refs` table retains associations between MAX IDs, Matrix users and rooms after a group is hidden. It cannot reconstruct missing references from periods when tracking was off.
+
+Hiding a group never deactivates accounts automatically. Only a ghost tracked in one explicitly hidden group can qualify. Known contacts and DMs across all logins, including unlinked dialogs, other portal references and Matrix memberships protect accounts. An active link to the same MAX group under a different login protects the whole group. Missing contact snapshots, unknown dialog owners or API errors can prevent cleanup. The bridge can only check data it has received.
+
+Pass the dedicated **bridge** PostgreSQL connection URI in `DATABASE_URL` and an admin token in `SYNAPSE_ADMIN_TOKEN` to the utility alone. Build from this branch, use HTTPS or a loopback tunnel and preview first.
+
+```bash
+go build -o max-cleanup-bin ./cmd/max-cleanup
+./max-cleanup-bin -server https://matrix.example.org -domain example.org
+```
+
+For a single deactivation, stop the bridge, close other clients of its database and rerun with the exact pair from the preview, e.g. `-deactivate '@max_42:example.org' -room '!group:example.org'`. The utility repeats all checks. The Docker image includes `/app/max-cleanup`. The default `-appservice` is `max`.
+
+**Consequences.** [Synapse deactivation](https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#deactivate-account) removes sessions, keys and room memberships. Existing messages, media and account records remain. Future bridging for the same sender may require administrator intervention. Keep the ghost active if you expect future messages.
 
 ## Troubleshooting & FAQ
 

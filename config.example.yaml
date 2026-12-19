@@ -54,6 +54,8 @@ sync:
   manual_portals: false
   # Optional exception in manual mode: open a DM on its first live incoming message.
   auto_create_dms_on_message: false
+  # Store contact and portal references for the optional max-cleanup utility.
+  track_ghost_usage: false
   # Register senders on demand instead of importing contacts and group members.
   lazy_ghosts: false
   create_dms: false
