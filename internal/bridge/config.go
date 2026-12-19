@@ -38,13 +38,14 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
-	ManualPortals       bool `yaml:"manual_portals,omitempty"`
-	LazyGhosts          bool `yaml:"lazy_ghosts,omitempty"`
-	CreateDMs           bool `yaml:"create_dms"`
-	CreateGroups        bool `yaml:"create_groups"`
-	CreateChannels      bool `yaml:"create_channels"`
-	Limit               int  `yaml:"limit"`
-	InitialHistoryCount int  `yaml:"initial_history_count"`
+	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
+	ManualPortals          bool `yaml:"manual_portals,omitempty"`
+	LazyGhosts             bool `yaml:"lazy_ghosts,omitempty"`
+	CreateDMs              bool `yaml:"create_dms"`
+	CreateGroups           bool `yaml:"create_groups"`
+	CreateChannels         bool `yaml:"create_channels"`
+	Limit                  int  `yaml:"limit"`
+	InitialHistoryCount    int  `yaml:"initial_history_count"`
 }
 
 func (s *SyncConfig) useLazyGhosts() bool {
@@ -230,6 +231,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoSizeMB = 50
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.ManualPortals = false
+	cfg.Sync.AutoCreateDMsOnMessage = false
 	cfg.Sync.LazyGhosts = false
 	cfg.Sync.Limit = 20
 	cfg.Sync.InitialHistoryCount = 10
@@ -245,6 +247,10 @@ func LoadConfig(path string) error {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		log.Printf("[Config] Error unmarshaling %s: %v", path, err)
 		return err
+	}
+
+	if cfg.Sync.AutoCreateDMsOnMessage && !cfg.Sync.ManualPortals {
+		return fmt.Errorf("sync.auto_create_dms_on_message requires sync.manual_portals: true")
 	}
 
 	if cfg.Bridge.DisconnectNoticeDelay <= 0 {

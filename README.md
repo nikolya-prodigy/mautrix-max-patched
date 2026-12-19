@@ -214,6 +214,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
+| `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
@@ -262,6 +263,16 @@ Manual mode keeps chat metadata for the list and skips messages, reactions and h
 - `скрыть 1` — disconnect the Matrix room and keep the conversation in MAX
 
 Live messages and backfilled history in linked rooms can register a Matrix account for each sender. There is no sender cap. Existing accounts are retained. With `lazy_ghosts`, some reactions and receipts may be missing until their senders become active again after a restart.
+
+To open incoming DMs automatically while keeping groups and channels manual, use these settings.
+
+```yaml
+sync:
+  manual_portals: true
+  auto_create_dms_on_message: true
+```
+
+Only a live message from the other participant can open a DM. Login, history, reactions and outgoing messages do not trigger creation. Hidden DMs stay hidden until manually reopened. Ambiguous dialogs, known bots and Saved Messages require explicit selection.
 
 ### 3. Command Reference
 

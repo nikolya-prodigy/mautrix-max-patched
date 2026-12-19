@@ -54,10 +54,11 @@ func setupSyncPolicyTest(t *testing.T, cfg SyncConfig) (*User, *matrixRecorder) 
 	resetContactTestCaches(t)
 	rec := &matrixRecorder{}
 	server := httptest.NewServer(rec)
-	oldAS, oldCfg := as, AppConfig
+	oldAS, oldCfg, oldDB := as, AppConfig, globalDB
+	globalDB = nil
 	t.Cleanup(func() {
 		server.Close()
-		as, AppConfig = oldAS, oldCfg
+		as, AppConfig, globalDB = oldAS, oldCfg, oldDB
 		ghostIntents.Clear()
 		ghostDisplayNames.Clear()
 		ghostRoomMembership.Clear()
@@ -237,7 +238,7 @@ func TestManualPortalConfigReload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("sync: {manual_portals: true, lazy_ghosts: true}")
+	write("sync: {manual_portals: true, lazy_ghosts: true, auto_create_dms_on_message: true}")
 	if err := LoadConfig(path); err != nil {
 		t.Fatal(err)
 	}
@@ -245,15 +246,75 @@ func TestManualPortalConfigReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	AppConfig.Sync = SyncConfig{}
-	if err := ReloadConfig(); err != nil || !AppConfig.Sync.ManualPortals || !AppConfig.Sync.LazyGhosts {
+	if err := ReloadConfig(); err != nil || !AppConfig.Sync.ManualPortals || !AppConfig.Sync.LazyGhosts || !AppConfig.Sync.AutoCreateDMsOnMessage {
 		t.Fatalf("sync policy lost after save: %+v, %v", AppConfig.Sync, err)
 	}
 	write("sync: {manual_portals: false, limit: invalid}")
 	if err := ReloadConfig(); err == nil || !AppConfig.Sync.ManualPortals {
 		t.Fatalf("failed reload changed the sync policy: %+v, %v", AppConfig.Sync, err)
 	}
+	write("sync: {auto_create_dms_on_message: true}")
+	if err := ReloadConfig(); err == nil || !AppConfig.Sync.ManualPortals {
+		t.Fatal("auto DM setting without manual mode must not enable legacy behavior")
+	}
 	write("sync: {limit: 50}")
-	if err := ReloadConfig(); err != nil || AppConfig.Sync.useLazyGhosts() {
+	if err := ReloadConfig(); err != nil || AppConfig.Sync.useLazyGhosts() || AppConfig.Sync.AutoCreateDMsOnMessage {
 		t.Fatalf("expected legacy defaults: %+v, %v", AppConfig.Sync, err)
+	}
+}
+
+func TestIncomingDMPolicy(t *testing.T) {
+	u, rec := setupSyncPolicyTest(t, SyncConfig{ManualPortals: true, AutoCreateDMsOnMessage: true, CreateDMs: true, CreateGroups: true, CreateChannels: true})
+	ctx := context.Background()
+	const peer, cid, mid int64 = 6101, 6100, 901011
+	contactNames.Store(peer, "Alice")
+	t.Cleanup(func() {
+		DeleteRoomChatIDMapping("!portal1:example.test")
+		clearRoomMsgMappings("!portal1:example.test")
+		lastEditedTexts.Delete(mid)
+	})
+	processAuthPayload(ctx, as, u, map[string]interface{}{"chats": []interface{}{
+		map[string]interface{}{"id": cid, "type": "DIALOG", "lastMessage": map[string]interface{}{"id": mid - 1}},
+	}})
+	msg := map[string]interface{}{"sender": peer, "id": mid, "text": "Hello"}
+	payload := map[string]interface{}{"chatId": cid, "message": msg}
+	pkt := &maxgo.Packet{Opcode: maxgo.OpcodeRecvMessage, Payload: payload}
+	handleOpcodeMessage(ctx, u, pkt) // history replay
+	processHistoryResponse(ctx, u, cid, "", &maxgo.Packet{Payload: map[string]interface{}{"messages": []interface{}{msg}}})
+	handleOpcodeReaction(ctx, u, &maxgo.Packet{Payload: map[string]interface{}{"chatId": cid, "messageId": mid, "reactionInfo": map[string]interface{}{"yourReaction": "+"}}})
+	pkt.Cmd = 1
+	dispatchOpcode(ctx, u, pkt)
+	pkt.Cmd = 0
+	for k, v := range map[string]interface{}{
+		"sender": int64(1), "status": "DELETED", "event": "pin", "updateTime": int64(9), "id": mid - 1, "chatId": int64(-55),
+		"attaches": []interface{}{map[string]interface{}{"_type": "CONTROL", "event": "add"}},
+	} {
+		old := msg[k]
+		msg[k] = v
+		dispatchOpcode(ctx, u, pkt)
+		msg[k] = old
+	}
+	u.PortalIgnored[cid] = true
+	dispatchOpcode(ctx, u, pkt)
+	u.PortalIgnored[cid] = false
+	for _, kind := range []string{"GROUP", "CHANNEL", "BROADCAST", "CHAT", "BOT", "SAVED"} {
+		u.PortalChatTypes[cid] = kind
+		dispatchOpcode(ctx, u, pkt)
+	}
+	u.PortalChatTypes[cid] = "DIALOG"
+	for _, other := range []int64{0, 1, -cid, cid + 1, MaxSystemBotUserID} {
+		payload["chatId"] = other
+		dispatchOpcode(ctx, u, pkt)
+	}
+	payload["chatId"] = cid
+	if len(rec.rooms) != 0 || len(rec.registrations) != 0 || rec.messages != 0 {
+		t.Fatalf("unexpected effects: %+v", rec)
+	}
+	dispatchOpcode(ctx, u, pkt)
+	dispatchOpcode(ctx, u, pkt)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.rooms) != 1 || u.GetPortalRoom(cid) == "" || strings.Join(rec.registrations, ",") != "maxbot,max_6101" || rec.messages != 1 {
+		t.Fatalf("rooms %v registrations %v messages %d", rec.rooms, rec.registrations, rec.messages)
 	}
 }

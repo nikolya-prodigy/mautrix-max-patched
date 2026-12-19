@@ -44,8 +44,12 @@ type rawButton struct {
 
 var buttonMsgUpdated = cache.NewTTLCache[int64, bool](10000, 24*time.Hour)
 
-// handleOpcodeMessage handles incoming MAX messages (Opcode 128).
+// Replayed history and pinned messages must never open new portals.
 func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
+	handleMaxMessage(ctx, u, pkt, false)
+}
+
+func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool) {
 	if u == nil {
 		log.Printf("[handleOpcodeMessage] Packet received without user context, ignoring")
 		return
@@ -55,6 +59,9 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		return
 	}
 	chatID := parseMaxInt64(payloadMap["chatId"])
+	if AppConfig.Sync.ManualPortals && chatID == 0 {
+		chatID = extractPacketChatID(pkt)
+	}
 
 	// Process attached chat object if present (new group or updated metadata).
 	if chatMap, ok := payloadMap["chat"].(map[string]interface{}); ok && chatMap != nil {
@@ -79,7 +86,12 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		// Stop before profile resolution, media handling and control events.
 		if u.GetPortalRoom(chatID) == "" {
 			u.rememberUnbridgedChat(chatID)
-			return
+			if !live || !AppConfig.Sync.AutoCreateDMsOnMessage || !u.canOpenIncomingDM(chatID, payloadMap) {
+				return
+			}
+			if openIncomingDM(ctx, u, chatID) == "" {
+				return
+			}
 		}
 	}
 
@@ -1025,7 +1037,9 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 				if isSelfSender {
 					partnerID = 0
 				}
-				go checkAndUpdatePortalAvatar(ctx, as, u, chatID, partnerID, title, pRoomID)
+				if _, cached := ghostAvatars.Load(partnerID); cached || globalDB != nil || u.GetPortalAvatar(chatID) != "" || u.GetPortalAvatar(partnerID) != "" {
+					go checkAndUpdatePortalAvatar(ctx, as, u, chatID, partnerID, title, pRoomID)
+				}
 			}
 
 			effectiveTime := msgTime

@@ -108,7 +108,7 @@ func dispatchOpcode(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			unlock := lockUserChat(u, cid)
 			defer unlock()
 		}
-		handleOpcodeMessage(ctx, u, pkt)
+		handleMaxMessage(ctx, u, pkt, pkt.Cmd == 0)
 
 	case pkt.Opcode == 65 || pkt.Opcode == 129:
 		if pkt.Cmd == 0 {

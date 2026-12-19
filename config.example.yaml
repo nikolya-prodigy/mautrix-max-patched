@@ -52,6 +52,8 @@ max:
 sync:
   # Only bridge explicitly opened chats. Overrides create_* and implies lazy_ghosts.
   manual_portals: false
+  # Optional exception in manual mode: open a DM on its first live incoming message.
+  auto_create_dms_on_message: false
   # Register senders on demand instead of importing contacts and group members.
   lazy_ghosts: false
   create_dms: false

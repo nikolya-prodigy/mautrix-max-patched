@@ -342,8 +342,16 @@ func getOrCreatePortalRoom(ctx context.Context, as *appservice.AppService, user 
 	return openPortalRoom(ctx, as, user, chatID, title, chatType, topic)
 }
 
+func openIncomingDM(ctx context.Context, user *User, chatID int64) id.RoomID {
+	return createPortal(ctx, as, user, chatID, getContactTitleForUser(user, chatID), "DIALOG", "", true)
+}
+
 // openPortalRoom is called directly only for explicit user actions.
 func openPortalRoom(ctx context.Context, as *appservice.AppService, user *User, chatID int64, title string, chatType string, topic string) id.RoomID {
+	return createPortal(ctx, as, user, chatID, title, chatType, topic, false)
+}
+
+func createPortal(ctx context.Context, as *appservice.AppService, user *User, chatID int64, title, chatType, topic string, incomingDM bool) id.RoomID {
 	if user == nil {
 		log.Printf("[getOrCreatePortalRoom ERROR] Cannot create portal room for nil user (chatID=%d, title=%q)", chatID, title)
 		return ""
@@ -365,6 +373,18 @@ func openPortalRoom(ctx context.Context, as *appservice.AppService, user *User, 
 
 	unlockPortal := lockPortalCreation(userMXID, chatID)
 	defer unlockPortal()
+
+	if incomingDM {
+		user.mu.RLock()
+		hidden, linked := user.PortalIgnored[chatID], user.PortalRooms[chatID]
+		user.mu.RUnlock()
+		if hidden {
+			return ""
+		}
+		if linked != "" {
+			return linked
+		}
+	}
 
 	if title == "" || strings.HasPrefix(title, "MAX Chat") {
 		if knownTitle, ok := getKnownContactTitleForUser(user, chatID); ok && knownTitle != "" {
@@ -446,7 +466,12 @@ func openPortalRoom(ctx context.Context, as *appservice.AppService, user *User, 
 		}
 	}
 
-	respAlias, err := as.BotIntent().ResolveAlias(ctx, aliasMXID)
+	// A live DM must never adopt an unrelated room via a pre-existing alias.
+	var respAlias *mautrix.RespAliasResolve
+	var err error
+	if !incomingDM {
+		respAlias, err = as.BotIntent().ResolveAlias(ctx, aliasMXID)
+	}
 	if err == nil && respAlias != nil && respAlias.RoomID != "" {
 		errJoin := as.BotIntent().EnsureJoined(ctx, respAlias.RoomID)
 		if errJoin != nil {
