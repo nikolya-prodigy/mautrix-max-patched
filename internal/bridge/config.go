@@ -55,6 +55,7 @@ func (s *SyncConfig) useLazyGhosts() bool {
 }
 
 type EncryptionConfig struct {
+	Require         bool   `yaml:"require,omitempty"`
 	Allow           bool   `yaml:"allow"`
 	Default         bool   `yaml:"default"`
 	Passphrase      string `yaml:"passphrase,omitempty"`
@@ -233,6 +234,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoSizeMB = 50
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.ManualPortals = false
+	cfg.Bridge.Encryption.Require = false
 	cfg.Sync.IsolateContacts = false
 	cfg.Sync.AutoCreateDMsOnMessage = false
 	cfg.Sync.TrackGhostUsage = false
@@ -254,6 +256,9 @@ func LoadConfig(path string) error {
 		return err
 	}
 
+	if enc := cfg.Bridge.Encryption; enc.Require && (!enc.Allow || !enc.Default || enc.IsKeySharingAllowed()) {
+		return fmt.Errorf("bridge.encryption.require needs allow and default enabled and allow_key_sharing disabled")
+	}
 	if cfg.Sync.AutoCreateDMsOnMessage && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.auto_create_dms_on_message requires sync.manual_portals: true")
 	}

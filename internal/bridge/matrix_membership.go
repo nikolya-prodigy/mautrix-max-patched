@@ -302,6 +302,9 @@ func handleMatrixMembership(ctx context.Context, evt *event.Event) bool {
 }
 
 func handleGhostDirectInvite(ctx context.Context, u *User, targetContactID int64, roomID id.RoomID, ghostMXID id.UserID) {
+	if AppConfig.Bridge.Encryption.Require {
+		return
+	}
 	if u == nil {
 		return
 	}

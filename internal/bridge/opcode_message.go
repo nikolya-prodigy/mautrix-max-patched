@@ -748,7 +748,6 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 		return
 	}
 
-
 	myViewerID := viewerID
 	if myViewerID == 0 && u != nil {
 		myViewerID = u.MaxViewerID
@@ -1052,7 +1051,12 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 
 			var deliveredEvtID id.EventID
 			var sendIntent *appservice.IntentAPI
-			if isSelfSender && !isChannel {
+			if AppConfig.Bridge.Encryption.Require {
+				sendIntent = as.BotIntent()
+				if !isChannel && (isSelfSender || (chatID < 0 && senderID > 0)) {
+					ctx = relayAuthor(ctx, u, senderID, isSelfSender)
+				}
+			} else if isSelfSender && !isChannel {
 				var targetMXID id.UserID
 				if u != nil {
 					targetMXID = u.MXID

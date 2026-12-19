@@ -30,6 +30,8 @@ bridge:
     min_trust_level: "unverified"
     # Allow responding to room key share requests from other devices (default: false)
     allow_key_sharing: false
+    # Require Megolm for messages and notices. Enable default above before using.
+    require: false
   avatar_badge: true
   displayname_suffix: ""
   disconnect_notice_delay: 30s

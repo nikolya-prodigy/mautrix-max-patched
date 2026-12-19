@@ -160,6 +160,9 @@ func startMatrixEventProcessors(ctx context.Context) {
 	}()
 }
 func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
+	if AppConfig.Bridge.Encryption.Require && (evt.Type.Type == event.EventMessage.Type || evt.Type.Type == event.EventSticker.Type) {
+		return
+	}
 	botMXID := string(as.BotMXID())
 
 	// Ignore events from the bridge bot and virtual ghost users to prevent relay loops.

@@ -210,6 +210,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.encryption.passphrase` | If E2EE | Passphrase for the Megolm crypto store (or set via `CRYPTO_PASSPHRASE`) |
 | `bridge.encryption.min_trust_level` | No | Minimum trust level: `unverified`, `cross-signed-untrusted`, `cross-signed-tofu`, `cross-signed-verified`, `verified` |
 | `bridge.encryption.allow_key_sharing` | No | Respond to `m.room_key_request` from other devices (default `false`) |
+| `bridge.encryption.require` | No | Require Megolm for relayed Matrix messages and notices. Set `allow` and `default` to true and disable key sharing. Default false. |
 | `bridge.avatar_badge` | No | Overlay MAX badge on bridged room avatars (default `true`) |
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
@@ -221,6 +222,8 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
+
+With `bridge.encryption.require`, use a private encrypted room with the bot. Group authors are labeled in bot messages and consume no sender quota. Plain messages and stickers from Matrix are ignored. Failed encryption or unexpected recipients block delivery without a plaintext retry. Attachments are encrypted before upload and separate video thumbnails are omitted. Room names, avatars and membership remain Matrix state. This protects the Matrix leg only. Device trust still follows `min_trust_level`. Test with Go 1.25 as in the Dockerfile. A two-client test with Go 1.27 and mautrix-go 0.29.0 failed to deliver session keys.
 
 ### CLI Flags & Environment Variables
 

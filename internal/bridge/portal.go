@@ -54,7 +54,6 @@ func DeleteRoomChatIDMapping(roomID id.RoomID) {
 	}
 }
 
-
 func ensureControlAlias(ctx context.Context, aliasMXID id.RoomAlias, targetRoomID id.RoomID) {
 	// No-op: aliases are optional and not forced to avoid M_EXCLUSIVE conflicts.
 }
@@ -330,8 +329,6 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 
 	syncAllDirectPortals(u, portalMap)
 }
-
-
 
 // Background events may use an existing portal but must never discover one
 // by alias, repair it or create it when manual approval is enabled.
@@ -683,13 +680,7 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 			Content:  event.Content{Parsed: &event.RoomAvatarEventContent{URL: id.ContentURIString(initialAvatarMXC)}},
 		})
 	}
-	if AppConfig.Bridge.Encryption.Default {
-		initialState = append(initialState, &event.Event{
-			Type:     event.StateEncryption,
-			StateKey: ptr(""),
-			Content:  event.Content{Parsed: &event.EncryptionEventContent{Algorithm: id.AlgorithmMegolmV1}},
-		})
-	}
+	initialState = append(initialState, initialEncryptionState()...)
 
 	spaceID := resolveOrCreateSpaceForUser(ctx, as, user, false)
 	if spaceID != "" {
@@ -1469,4 +1460,3 @@ func SyncAllPortalsBadgedAvatars(ctx context.Context) {
 		checkAndUpdatePortalAvatar(ctx, as, targetUser, p.ChatID, partnerID, p.Title, id.RoomID(p.RoomID))
 	}
 }
-

@@ -18,6 +18,9 @@ var cryptoHelper *cryptohelper.CryptoHelper
 var lastNoticeTime sync.Map
 
 func AutoTrustDevices(ctx context.Context, targetUsers ...id.UserID) {
+	if AppConfig.Bridge.Encryption.Require {
+		return
+	}
 	if cryptoHelper == nil || cryptoHelper.Machine() == nil {
 		return
 	}
@@ -78,6 +81,12 @@ func isRoomEncrypted(ctx context.Context, roomID id.RoomID) bool {
 }
 
 func sendE2EEEvent(ctx context.Context, roomID id.RoomID, content event.MessageEventContent) {
+	if AppConfig.Bridge.Encryption.Require {
+		if _, err := sendRequiredEvent(ctx, roomID, event.EventMessage, content, 0); err != nil {
+			log.Printf("[E2EE] Skipped send to %s: %v", roomID, err)
+		}
+		return
+	}
 	if roomID == "" {
 		log.Printf("[E2EE Send ERROR] sendE2EEEvent called with empty roomID, dropping event")
 		return
@@ -220,7 +229,7 @@ func sendEncryptedImage(ctx context.Context, roomID id.RoomID, imageBytes []byte
 	content := event.MessageEventContent{
 		MsgType: event.MsgImage,
 		Body:    caption,
-		File:    &event.EncryptedFileInfo{
+		File: &event.EncryptedFileInfo{
 			EncryptedFile: *encFile,
 			URL:           resp.ContentURI.CUString(),
 		},

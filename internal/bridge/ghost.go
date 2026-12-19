@@ -49,6 +49,9 @@ func withRelayedMarker(content interface{}) map[string]interface{} {
 func sendEventWithRelayedMarker(ctx context.Context, intent *appservice.IntentAPI, roomID id.RoomID, evtType event.Type, content interface{}, ts int64) (*mautrix.RespSendEvent, error) {
 	payload := withRelayedMarker(content)
 	addRelayAuthor(ctx, evtType, payload)
+	if AppConfig.Bridge.Encryption.Require {
+		return sendRequiredEvent(ctx, roomID, evtType, payload, ts)
+	}
 	if ts != 0 {
 		return intent.SendMassagedMessageEvent(ctx, roomID, evtType, payload, ts)
 	}
@@ -682,7 +685,7 @@ func normalizeTimestamp(ts int64) int64 {
 }
 
 // sendGhostE2EERaw sends an arbitrary message payload (including MSC extensions) as the ghost user.
-// Virtual AppService users send plaintext m.room.message events directly while the bridge bot uses E2EE for notices.
+// Required encryption routes these sends through the bot device.
 func sendGhostE2EERaw(ctx context.Context, roomID id.RoomID, content interface{}, ghost *appservice.IntentAPI, ts int64) id.EventID {
 	if roomID == "" {
 		log.Printf("[Ghost Send ERROR] sendGhostE2EERaw called with empty roomID, dropping event")
@@ -698,6 +701,10 @@ func sendGhostE2EERaw(ctx context.Context, roomID id.RoomID, content interface{}
 
 	resp, err := sendEventWithRelayedMarker(ctx, sendIntent, roomID, event.EventMessage, content, ts)
 	if err != nil {
+		if AppConfig.Bridge.Encryption.Require {
+			log.Printf("[E2EE] Skipped relay to %s: %v", roomID, err)
+			return ""
+		}
 		log.Printf("[Ghost Send Error] %s → %s: %v", sendIntent.UserID, roomID, err)
 		fallbackContent := content
 		isRealUser := !strings.HasPrefix(string(sendIntent.UserID), "@max_") && sendIntent.UserID != as.BotMXID()
@@ -753,6 +760,10 @@ func sendGhostE2EESticker(ctx context.Context, roomID id.RoomID, content event.M
 
 	resp, err := sendEventWithRelayedMarker(ctx, sendIntent, roomID, event.EventSticker, content, ts)
 	if err != nil {
+		if AppConfig.Bridge.Encryption.Require {
+			log.Printf("[E2EE] Skipped relay to %s: %v", roomID, err)
+			return ""
+		}
 		log.Printf("[Ghost Sticker Send Error] %s → %s: %v", sendIntent.UserID, roomID, err)
 		respFB, errFB := sendEventWithRelayedMarker(ctx, as.BotIntent(), roomID, event.EventSticker, content, ts)
 		if errFB == nil && respFB != nil && respFB.EventID != "" {
@@ -793,6 +804,10 @@ func sendGhostE2EEReaction(ctx context.Context, roomID id.RoomID, targetEventID 
 	}
 	resp, err := sendEventWithRelayedMarker(ctx, sendIntent, roomID, event.EventReaction, content, ts)
 	if err != nil {
+		if AppConfig.Bridge.Encryption.Require {
+			log.Printf("[E2EE] Skipped relay to %s: %v", roomID, err)
+			return ""
+		}
 		log.Printf("[Ghost Reaction Send Error] %s → %s: %v", sendIntent.UserID, roomID, err)
 		if strings.Contains(err.Error(), "M_DUPLICATE_ANNOTATION") {
 			return ""
@@ -861,6 +876,10 @@ func sendGhostE2EEEdit(ctx context.Context, roomID id.RoomID, targetEventID id.E
 
 	resp, err := sendEventWithRelayedMarker(ctx, sendIntent, roomID, event.EventMessage, content, ts)
 	if err != nil {
+		if AppConfig.Bridge.Encryption.Require {
+			log.Printf("[E2EE] Skipped relay to %s: %v", roomID, err)
+			return ""
+		}
 		log.Printf("[Ghost Edit Send Error] %s → %s: %v", sendIntent.UserID, roomID, err)
 		respFB, errFB := sendEventWithRelayedMarker(ctx, as.BotIntent(), roomID, event.EventMessage, content, ts)
 		if errFB == nil && respFB != nil && respFB.EventID != "" {
@@ -962,6 +981,10 @@ func sendGhostE2EEReply(ctx context.Context, roomID id.RoomID, targetEventID id.
 
 	resp, err := sendEventWithRelayedMarker(ctx, sendIntent, roomID, event.EventMessage, content, ts)
 	if err != nil {
+		if AppConfig.Bridge.Encryption.Require {
+			log.Printf("[E2EE] Skipped relay to %s: %v", roomID, err)
+			return ""
+		}
 		log.Printf("[Ghost Reply Send Error] %s → %s: %v", sendIntent.UserID, roomID, err)
 		fallbackContent := content
 		isRealUser := !strings.HasPrefix(string(sendIntent.UserID), "@max_") && sendIntent.UserID != as.BotMXID()

@@ -241,6 +241,7 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 		return fmt.Errorf("failed to init CryptoHelper database: %w", err)
 	}
 	cryptoHelper = b.CryptoHelper
+	b.BotClient.Crypto = b.CryptoHelper
 
 	zlog := logging.Setup(b.Config.Logging.Level, b.Config.Logging.Format)
 	b.Logger = zlog

@@ -207,6 +207,7 @@ CGO_ENABLED=1 go build -o mautrix-max ./cmd/mautrix-max
 | `bridge.encryption.passphrase` | При E2EE | Парольная фраза для криптохранилища (или env `CRYPTO_PASSPHRASE`) |
 | `bridge.encryption.min_trust_level` | Нет | Минимальный уровень доверия устройств: `unverified`, `cross-signed-untrusted`, `cross-signed-tofu`, `cross-signed-verified`, `verified` |
 | `bridge.encryption.allow_key_sharing` | Нет | Разрешать ответы на `m.room_key_request` других устройств (по умолчанию `false`) |
+| `bridge.encryption.require` | Нет | Обязательное шифрование Megolm для сообщений и уведомлений в Matrix. Требует включённых `allow` и `default`, а также отключённого `allow_key_sharing`. По умолчанию выключено. |
 | `bridge.avatar_badge` | Нет | Накладывать бейдж MAX на аватары портальных комнат (по умолчанию `true`) |
 | `bridge.preserve_deleted_messages` | Нет | Зачеркивать удаленные в MAX сообщения вместо полного отзыва в Matrix |
 | `logging.level` / `logging.format` | Нет | Уровень `debug`/`info`/`warn`/`error` и формат `console` или `json` |
@@ -218,6 +219,8 @@ CGO_ENABLED=1 go build -o mautrix-max ./cmd/mautrix-max
 | `sync.lazy_ghosts` | Нет | Отключает массовую регистрацию контактов и участников групп. Реакции и отметки о прочтении используют только уже активные аккаунты. По умолчанию `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | Нет | Автосоздание комнат при входе или выборочное создание через `создать` |
 | `sync.limit` / `initial_history_count` | Нет | Количество чатов при синхронизации и глубина начального бэкфилла |
+
+При `bridge.encryption.require` используйте личную зашифрованную комнату с ботом. Бот подписывает сообщения авторов групп, лимит отправителей не расходуется. Мост игнорирует открытые сообщения и стикеры из Matrix. При ошибке шифрования или появлении лишнего получателя отправка блокируется. Вложения шифруются до загрузки, отдельные миниатюры видео пропускаются. Названия, аватары и состав комнат остаются данными состояния Matrix. Шифрование действует на участке Matrix. Доверие устройствам задаёт `min_trust_level`. Для сборки используйте Go 1.25, как в Dockerfile. В тесте двух клиентов на Go 1.27 с mautrix-go 0.29.0 не прошла доставка ключа сессии.
 
 ### Флаги CLI и переменные окружения
 

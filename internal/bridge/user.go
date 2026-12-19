@@ -81,11 +81,11 @@ type User struct {
 	PortalLinks         map[int64]string
 
 	// Transient mappings
-	SentCIDs         sync.Map // CID (int64) -> sentMessageInfo
-	ChatToUserID     sync.Map // ChatID (int64) -> UserID (int64)
-	privateContacts  sync.Map // MAX user ID -> contactResolvedInfo, scoped to this login
-	serviceContacts  sync.Map // known MAX bot and official user IDs
-	PendingSMSAuth   *PendingAuthInfo
+	SentCIDs        sync.Map // CID (int64) -> sentMessageInfo
+	ChatToUserID    sync.Map // ChatID (int64) -> UserID (int64)
+	privateContacts sync.Map // MAX user ID -> contactResolvedInfo, scoped to this login
+	serviceContacts sync.Map // known MAX bot and official user IDs
+	PendingSMSAuth  *PendingAuthInfo
 
 	// Outgoing retry queue
 	outboxQueue []OutboxItem
@@ -94,8 +94,8 @@ type User struct {
 	ListChatsReplyRoom id.RoomID
 
 	// Per-user indexed chat list for the chats command
-	ChatListIndex   []int64
-	ChatListIndexMu sync.RWMutex
+	ChatListIndex      []int64
+	ChatListIndexMu    sync.RWMutex
 	disconnectTimer    *time.Timer
 	disconnectNotified bool
 
@@ -446,7 +446,6 @@ func (u *User) ClearPortals() {
 	}
 }
 
-
 // StartClient opens or reconnects the user's MAX WebSocket client and wires packet handlers.
 func (u *User) StartClient(ctx context.Context) error {
 	u.mu.Lock()
@@ -702,11 +701,12 @@ func (u *User) EnsureControlRoom(ctx context.Context) id.RoomID {
 		return ""
 	}
 	req := &mautrix.ReqCreateRoom{
-		Name:       "MAX Bridge",
-		Topic:      "Управление мостом MAX",
-		Visibility: "private",
-		IsDirect:   true,
-		Invite:     []id.UserID{u.MXID},
+		InitialState: initialEncryptionState(),
+		Name:         "MAX Bridge",
+		Topic:        "Управление мостом MAX",
+		Visibility:   "private",
+		IsDirect:     true,
+		Invite:       []id.UserID{u.MXID},
 	}
 	newRoom, err := as.BotIntent().CreateRoom(ctx, req)
 	if err != nil {
@@ -876,5 +876,3 @@ func (u *User) RequestChatHistory(ctx context.Context, chatID int64, fromMsgID i
 	processHistoryResponse(ctx, u, chatID, replyRoom, pkt)
 	return nil
 }
-
-

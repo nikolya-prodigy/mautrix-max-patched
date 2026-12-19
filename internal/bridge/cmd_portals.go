@@ -292,7 +292,7 @@ func handlePortalCommands(c *commandContext) bool {
 				Topic:      "Управление подключением к MAX",
 				Visibility: "private",
 				InitialState: func() []*event.Event {
-					var list []*event.Event
+					list := initialEncryptionState()
 					if av := GetBotAvatarMXC(); av != "" {
 						list = append(list, &event.Event{
 							Type:     event.StateRoomAvatar,
