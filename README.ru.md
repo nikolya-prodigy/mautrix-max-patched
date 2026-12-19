@@ -210,6 +210,7 @@ CGO_ENABLED=1 go build -o mautrix-max ./cmd/mautrix-max
 | `bridge.avatar_badge` | Нет | Накладывать бейдж MAX на аватары портальных комнат (по умолчанию `true`) |
 | `bridge.preserve_deleted_messages` | Нет | Зачеркивать удаленные в MAX сообщения вместо полного отзыва в Matrix |
 | `logging.level` / `logging.format` | Нет | Уровень `debug`/`info`/`warn`/`error` и формат `console` или `json` |
+| `sync.lazy_ghosts` | Нет | Отключает массовую регистрацию контактов и участников групп. Реакции и отметки о прочтении используют только уже активные аккаунты. По умолчанию `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | Нет | Автосоздание комнат при входе или выборочное создание через `создать` |
 | `sync.limit` / `initial_history_count` | Нет | Количество чатов при синхронизации и глубина начального бэкфилла |
 

@@ -213,6 +213,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.avatar_badge` | No | Overlay MAX badge on bridged room avatars (default `true`) |
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
+| `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
 

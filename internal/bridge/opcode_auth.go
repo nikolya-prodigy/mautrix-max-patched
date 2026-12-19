@@ -228,6 +228,12 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 
 			if name != "" {
 				contactNames.Store(uid, name)
+				if AppConfig.Sync.useLazyGhosts() {
+					if avatarURL != "" {
+						ghostAvatars.Store(uid, avatarURL)
+					}
+					continue
+				}
 				log.Printf("[Auth Contact] userID=%d name=%q avatar=%q", uid, name, avatarURL)
 				go func(userID int64, displayName, avatar string) {
 					bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -287,11 +293,12 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				myViewerID = user.MaxViewerID
 			}
 
-			if title == "" && isGroupOrChannel {
+			skipMembers := AppConfig.Sync.useLazyGhosts() && (cid < 0 || isGroupChatType(rawChatType))
+			if title == "" && isGroupOrChannel && !skipMembers {
 				title = formatGroupParticipantsTitle(chatMap, myViewerID)
 			}
 
-			if parts, ok := chatMap["participants"].(map[string]interface{}); ok {
+			if parts, ok := chatMap["participants"].(map[string]interface{}); ok && !skipMembers {
 				for partKey := range parts {
 					partUID, _ := strconv.ParseInt(partKey, 10, 64)
 					if partUID != 0 && (myViewerID == 0 || partUID != myViewerID) {
@@ -469,7 +476,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 			}
 
 			// Resolve peer user ID for untitled 1-on-1 dialogs.
-			if title == "" && !isSaved {
+			if title == "" && !isSaved && !skipMembers {
 				var partnerID int64
 				myViewerID := int64(0)
 				if user != nil && user.MaxViewerID != 0 {

@@ -827,8 +827,8 @@ func (u *User) RunPostAuthSync(ctx context.Context, pendingContactUIDs []int64) 
 	u.mu.RLock()
 	client := u.MaxClient
 	portalCIDs := make([]int64, 0, len(u.PortalRooms))
-	for cid := range u.PortalRooms {
-		if cid != 0 {
+	for cid, roomID := range u.PortalRooms {
+		if cid != 0 && (!AppConfig.Sync.useLazyGhosts() || roomID != "") {
 			portalCIDs = append(portalCIDs, cid)
 		}
 	}

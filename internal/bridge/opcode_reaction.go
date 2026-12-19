@@ -154,7 +154,7 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 						rxnIntent = as.Intent(targetMXID)
 					}
 				} else if reactorUID > 0 {
-					rxnIntent = getGhostIntent(ctx, reactorUID)
+					rxnIntent = passiveRoomGhost(ctx, reactorUID, pRoomID)
 					if rxnIntent == nil {
 						rxnIntent = as.BotIntent()
 					}
@@ -184,7 +184,7 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 							}
 						}
 					}
-					rxnIntent = getGhostIntent(ctx, ghostID)
+					rxnIntent = passiveRoomGhost(ctx, ghostID, pRoomID)
 					if rxnIntent == nil {
 						rxnIntent = as.BotIntent()
 					}

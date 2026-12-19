@@ -199,7 +199,7 @@ func isAnyUserDirectContact(targetUID int64) bool {
 
 // recordContactActivity refreshes a contact's online presence on incoming messages, typing, or reactions.
 func recordContactActivity(targetUID int64) {
-	if targetUID <= 0 {
+	if targetUID <= 0 || (AppConfig.Sync.useLazyGhosts() && cachedGhost(targetUID) == nil) {
 		return
 	}
 	now := time.Now()
@@ -215,7 +215,7 @@ func recordContactActivity(targetUID int64) {
 	go func(uid int64) {
 		pCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		ghost := getGhostIntent(pCtx, uid)
+		ghost := passiveGhost(pCtx, uid)
 		if ghost != nil && ghost.Client != nil {
 			_ = ghost.Client.SetPresence(pCtx, mautrix.ReqPresence{
 				Presence:  event.PresenceOnline,
@@ -298,7 +298,7 @@ func handleOpcodePresence(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		pCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		ghost := getGhostIntent(pCtx, targetUID)
+		ghost := passiveGhost(pCtx, targetUID)
 		if ghost == nil || ghost.Client == nil {
 			log.Printf("[Ghost Presence Error] Cannot get ghost intent for UserID=%d (ghost is nil)", targetUID)
 			return

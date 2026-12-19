@@ -50,6 +50,8 @@ max:
   app_version: ""
 
 sync:
+  # Register senders on demand instead of importing contacts and group members.
+  lazy_ghosts: false
   create_dms: false
   create_groups: false
   create_channels: false

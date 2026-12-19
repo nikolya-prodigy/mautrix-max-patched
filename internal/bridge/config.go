@@ -38,11 +38,16 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
+	LazyGhosts bool `yaml:"lazy_ghosts,omitempty"`
 	CreateDMs      bool `yaml:"create_dms"`
 	CreateGroups   bool `yaml:"create_groups"`
 	CreateChannels bool `yaml:"create_channels"`
 	Limit               int  `yaml:"limit"`
 	InitialHistoryCount int  `yaml:"initial_history_count"`
+}
+
+func (s *SyncConfig) useLazyGhosts() bool {
+	return s.LazyGhosts
 }
 
 type EncryptionConfig struct {
@@ -222,6 +227,7 @@ func LoadConfig(path string) error {
 	AppConfig.Bridge.DisconnectNoticeDelay = 30 * time.Second
 	AppConfig.Bridge.MaxVideoSizeMB = 50
 	AppConfig.Bridge.MaxVideoDuration = 10 * time.Minute
+	AppConfig.Sync.LazyGhosts = false
 	AppConfig.Sync.Limit = 20
 	AppConfig.Sync.InitialHistoryCount = 10
 	AppConfig.Logging.Level = "info"

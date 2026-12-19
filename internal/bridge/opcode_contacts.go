@@ -233,7 +233,9 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		if displayName != "" || avatarURL != "" {
 			unresolvedContacts.Delete(cID)
 		}
-		if u != nil {
+		// A contact ID is not a dialog ID. Avoid creating phantom portal
+		// records for every resolved profile in lazy mode.
+		if u != nil && !AppConfig.Sync.useLazyGhosts() {
 			u.mu.Lock()
 			if avatarURL != "" {
 				u.PortalAvatars[cID] = avatarURL
@@ -249,10 +251,17 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			u.SavePortal(cID)
 		}
 
+		if AppConfig.Sync.useLazyGhosts() && cachedGhost(cID) == nil {
+			// Only a known DM may need deferred portal creation.
+			if u == nil || !AppConfig.Sync.CreateDMs {
+				continue
+			}
+		}
+
 		go func(userID int64, name, avURL string, contactIsBot bool) {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			ghost := getGhostIntent(bgCtx, userID)
+			ghost := passiveGhost(bgCtx, userID)
 			if ghost != nil {
 				syncGhostProfile(bgCtx, ghost, userID, name, avURL)
 			}
@@ -407,11 +416,15 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 		unresolvedContacts.Delete(contactID)
 	}
 
+	if AppConfig.Sync.useLazyGhosts() && cachedGhost(contactID) == nil {
+		return
+	}
+
 	// Update ghost profile and any linked 1-on-1 portal rooms.
 	go func(userID int64, name, avURL string) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		ghost := getGhostIntent(bgCtx, userID)
+		ghost := passiveGhost(bgCtx, userID)
 		if ghost != nil {
 			syncGhostProfile(bgCtx, ghost, userID, name, avURL)
 		}
@@ -556,7 +569,7 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 		myViewerID = u.MaxViewerID
 	}
 	var partnerID int64
-	if partsMap, ok := chatMap["participants"].(map[string]interface{}); ok && partsMap != nil {
+	if partsMap, ok := chatMap["participants"].(map[string]interface{}); ok && partsMap != nil && !(AppConfig.Sync.useLazyGhosts() && (chatID < 0 || isGroupChatType(rawChatType))) {
 		for uidStr := range partsMap {
 			if uid, err := strconv.ParseInt(uidStr, 10, 64); err == nil && uid > 0 && uid != myViewerID {
 				partnerID = uid
@@ -636,7 +649,7 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 			if partnerID != 0 {
 				ghostID = partnerID
 			}
-			rxnIntent := getGhostIntent(ctx, ghostID)
+			rxnIntent := passiveRoomGhost(ctx, ghostID, roomID)
 			if rxnIntent == nil {
 				rxnIntent = as.BotIntent()
 			}

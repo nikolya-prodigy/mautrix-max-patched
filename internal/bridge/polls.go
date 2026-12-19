@@ -283,7 +283,7 @@ func handleOpcodePollUpdates(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			}
 		}
 
-		ghost := getGhostIntent(ctx, matchedItem.SenderID)
+		ghost := passiveGhost(ctx, matchedItem.SenderID)
 		if ghost == nil {
 			ghost = as.BotIntent()
 		}

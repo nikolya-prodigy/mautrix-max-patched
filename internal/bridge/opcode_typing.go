@@ -102,7 +102,7 @@ func handleOpcodeTyping(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		return
 	}
 
-	ghost := getGhostIntent(ctx, targetUID)
+	ghost := passiveGhost(ctx, targetUID)
 	if ghost != nil {
 		_, err := ghost.UserTyping(ctx, roomID, true, 5*time.Second)
 		if err != nil {

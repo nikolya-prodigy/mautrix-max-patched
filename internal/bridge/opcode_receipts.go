@@ -58,7 +58,7 @@ func handleOpcodeReadReceipt(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 
 		if roomID != "" && lastEventID != "" {
-			ghost := getGhostIntent(ctx, userID)
+			ghost := passiveRoomGhost(ctx, userID, roomID)
 			if ghost != nil {
 				ensureGhostInRoom(ctx, ghost, roomID)
 				err := ghost.MarkRead(ctx, roomID, lastEventID)

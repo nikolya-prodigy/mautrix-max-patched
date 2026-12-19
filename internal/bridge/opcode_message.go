@@ -95,7 +95,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	var msgTime int64
 	var updateTime int64
 	var isEdited bool
-	var isControlNew bool
+	var isControlNew, isControl bool
 	var controlAddedUIDs []int64
 	var controlRemovedUIDs []int64
 
@@ -491,6 +491,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 							text = fmt.Sprintf("<b>Звонок</b><br/>%s (длительность: %s)", typeRu, durStr)
 						}
 					} else if t == "CONTROL" {
+						isControl = true
 						evName, _ := attMap["event"].(string)
 						cTitle, _ := attMap["title"].(string)
 						if evName == "new" || evName == "add" {
@@ -517,7 +518,12 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 						var targetNames []string
 						for _, uid := range targetUIDs {
-							tName, _ := resolveContactProfileForUser(ctx, u, uid)
+							var tName string
+							if AppConfig.Sync.useLazyGhosts() {
+								tName, _ = lookupCachedOrDBContact(uid)
+							} else {
+								tName, _ = resolveContactProfileForUser(ctx, u, uid)
+							}
 							if tName != "" && !strings.HasPrefix(tName, "Пользователь ") {
 								targetNames = append(targetNames, tName)
 							} else {
@@ -945,7 +951,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 								if rxnUserID == 0 || isChannel {
 									rxnUserID = chatID
 								}
-								rxnIntent = getGhostIntent(ctx, rxnUserID)
+								rxnIntent = passiveRoomGhost(ctx, rxnUserID, pRoomID)
 								if rxnIntent == nil {
 									rxnIntent = as.BotIntent()
 								}
@@ -1018,8 +1024,15 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 				if ghostUserID == 0 || isChannel {
 					ghostUserID = chatID
 				}
-				sendIntent = getGhostIntent(ctx, ghostUserID)
-				ensureGhostInRoom(ctx, sendIntent, pRoomID)
+				if isControl && AppConfig.Sync.useLazyGhosts() {
+					sendIntent = passiveRoomGhost(ctx, ghostUserID, pRoomID)
+					if sendIntent == nil {
+						sendIntent = as.BotIntent()
+					}
+				} else {
+					sendIntent = getGhostIntent(ctx, ghostUserID)
+					ensureGhostInRoom(ctx, sendIntent, pRoomID)
+				}
 				if isChannel && chatID < 0 {
 					ensureChannelPowerLevels(ctx, as, pRoomID, chatID)
 				}
@@ -1107,7 +1120,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 				}
 			}
 
-			if len(controlAddedUIDs) > 0 && pRoomID != "" {
+			if len(controlAddedUIDs) > 0 && pRoomID != "" && !AppConfig.Sync.useLazyGhosts() {
 				for _, addUID := range controlAddedUIDs {
 					if addUID != 0 && addUID != myViewerID {
 						go func(targetUID int64, roomID id.RoomID) {
@@ -1123,11 +1136,11 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			}
 			if len(controlRemovedUIDs) > 0 && pRoomID != "" {
 				for _, remUID := range controlRemovedUIDs {
-					if remUID != 0 && remUID != myViewerID {
+					if remUID != 0 && remUID != myViewerID && (!AppConfig.Sync.useLazyGhosts() || cachedGhost(remUID) != nil) {
 						go func(targetUID int64, roomID id.RoomID) {
 							bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							defer cancel()
-							ghost := getGhostIntent(bgCtx, targetUID)
+							ghost := passiveRoomGhost(bgCtx, targetUID, roomID)
 							if ghost != nil && roomID != "" {
 								_, _ = ghost.LeaveRoom(bgCtx, roomID)
 							}
@@ -1154,7 +1167,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 						if rxnUserID == 0 {
 							rxnUserID = chatID
 						}
-						rxnIntent = getGhostIntent(ctx, rxnUserID)
+						rxnIntent = passiveRoomGhost(ctx, rxnUserID, pRoomID)
 						if rxnIntent == nil {
 							rxnIntent = as.BotIntent()
 						}
@@ -1293,10 +1306,11 @@ func handleIncomingMessageDeletion(ctx context.Context, u *User, chatID, senderI
 				ghostUserID = chatID
 			}
 			if ghostUserID != 0 {
-				ghost := getGhostIntent(ctx, ghostUserID)
-				ensureGhostInRoom(ctx, ghost, pRoomID)
-				senderIntent = ghost
-				senderMXID = string(ghost.UserID)
+				if ghost := passiveRoomGhost(ctx, ghostUserID, pRoomID); ghost != nil {
+					ensureGhostInRoom(ctx, ghost, pRoomID)
+					senderIntent = ghost
+					senderMXID = string(ghost.UserID)
+				}
 			}
 		}
 		if senderIntent == nil {

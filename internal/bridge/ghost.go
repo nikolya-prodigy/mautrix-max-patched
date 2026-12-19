@@ -517,6 +517,30 @@ func getChannelGhostIntent(ctx context.Context, chatID int64, title, avatarURL s
 	return intent
 }
 
+// Background updates must not provision Matrix identities in lazy mode.
+// After a restart a ghost becomes active again when it sends a message.
+func passiveGhost(ctx context.Context, uid int64) *appservice.IntentAPI {
+	if !AppConfig.Sync.useLazyGhosts() {
+		return getGhostIntent(ctx, uid)
+	}
+	return cachedGhost(uid)
+}
+
+func cachedGhost(uid int64) *appservice.IntentAPI {
+	intent, _ := ghostIntents.Load(uid)
+	ghost, _ := intent.(*appservice.IntentAPI)
+	return ghost
+}
+
+// A reaction or receipt should not bring a ghost from a different portal into this one.
+func passiveRoomGhost(ctx context.Context, uid int64, roomID id.RoomID) *appservice.IntentAPI {
+	ghost := passiveGhost(ctx, uid)
+	if ghost != nil && AppConfig.Sync.useLazyGhosts() && !isUserInRoom(ctx, ghost.UserID, roomID) {
+		return nil
+	}
+	return ghost
+}
+
 // getGhostIntent returns (and registers if needed) the ghost intent for chatID.
 // For channels and groups (chatID < 0), it uses the channel ghost with its title and avatar.
 func getGhostIntent(ctx context.Context, chatID int64) *appservice.IntentAPI {
