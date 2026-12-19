@@ -1071,6 +1071,9 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 					if sendIntent == nil {
 						sendIntent = as.BotIntent()
 					}
+				} else if chatID < 0 && !isChannel && ghostUserID > 0 && !u.reserveGroupSender(ctx, chatID, ghostUserID, pRoomID) {
+					sendIntent = as.BotIntent()
+					ctx = relayAuthor(ctx, u, senderID, false)
 				} else {
 					sendIntent = getGhostIntent(ctx, ghostUserID)
 					ensureGhostInRoom(ctx, sendIntent, pRoomID)

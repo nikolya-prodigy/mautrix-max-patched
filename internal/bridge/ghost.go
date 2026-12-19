@@ -48,6 +48,7 @@ func withRelayedMarker(content interface{}) map[string]interface{} {
 
 func sendEventWithRelayedMarker(ctx context.Context, intent *appservice.IntentAPI, roomID id.RoomID, evtType event.Type, content interface{}, ts int64) (*mautrix.RespSendEvent, error) {
 	payload := withRelayedMarker(content)
+	addRelayAuthor(ctx, evtType, payload)
 	if ts != 0 {
 		return intent.SendMassagedMessageEvent(ctx, roomID, evtType, payload, ts)
 	}

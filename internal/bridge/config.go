@@ -14,7 +14,6 @@ import (
 	"maunium.net/go/mautrix/id"
 )
 
-
 type HomeserverConfig struct {
 	Address    string `yaml:"address"`
 	Domain     string `yaml:"domain"`
@@ -38,6 +37,7 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
+	GroupSenderLimit       *int `yaml:"group_sender_limit,omitempty"`
 	IsolateContacts        bool `yaml:"isolate_contacts,omitempty"`
 	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
 	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
@@ -167,14 +167,14 @@ func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) erro
 }
 
 type BridgeConfig struct {
-	Database              string            `yaml:"database"`
-	Permissions           map[string]string `yaml:"permissions"`
-	Encryption            EncryptionConfig  `yaml:"encryption"`
-	AvatarBadge           bool              `yaml:"avatar_badge"`
-	DisplayNameSuffix     string            `yaml:"displayname_suffix"`
-	DisconnectNoticeDelay time.Duration     `yaml:"disconnect_notice_delay"`
-	MaxVideoSizeMB        int               `yaml:"max_video_size_mb"`
-	MaxVideoDuration      time.Duration     `yaml:"max_video_duration"`
+	Database                string            `yaml:"database"`
+	Permissions             map[string]string `yaml:"permissions"`
+	Encryption              EncryptionConfig  `yaml:"encryption"`
+	AvatarBadge             bool              `yaml:"avatar_badge"`
+	DisplayNameSuffix       string            `yaml:"displayname_suffix"`
+	DisconnectNoticeDelay   time.Duration     `yaml:"disconnect_notice_delay"`
+	MaxVideoSizeMB          int               `yaml:"max_video_size_mb"`
+	MaxVideoDuration        time.Duration     `yaml:"max_video_duration"`
 	PreserveDeletedMessages bool              `yaml:"preserve_deleted_messages"`
 }
 
@@ -237,6 +237,7 @@ func LoadConfig(path string) error {
 	cfg.Sync.AutoCreateDMsOnMessage = false
 	cfg.Sync.TrackGhostUsage = false
 	cfg.Sync.LazyGhosts = false
+	cfg.Sync.GroupSenderLimit = nil
 	cfg.Sync.Limit = 20
 	cfg.Sync.InitialHistoryCount = 10
 	cfg.Logging.Level = "info"
@@ -255,6 +256,9 @@ func LoadConfig(path string) error {
 
 	if cfg.Sync.AutoCreateDMsOnMessage && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.auto_create_dms_on_message requires sync.manual_portals: true")
+	}
+	if limit := cfg.Sync.GroupSenderLimit; limit != nil && (*limit < 0 || !cfg.Sync.ManualPortals) {
+		return fmt.Errorf("sync.group_sender_limit must be non-negative and requires sync.manual_portals: true")
 	}
 	if cfg.Sync.IsolateContacts && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.isolate_contacts requires sync.manual_portals: true")
@@ -406,7 +410,6 @@ type PortalEntry struct {
 	GhostAvatar  string    `json:"ghost_avatar,omitempty"`
 	Ignored      bool      `json:"ignored,omitempty"`
 }
-
 
 func getDataFilePath(filename string) string {
 	if dir := os.Getenv("DATA_DIR"); dir != "" {

@@ -254,7 +254,13 @@ func (d *Database) createSchema() error {
 		room_id TEXT NOT NULL,
 		PRIMARY KEY (user_id, receiver_mxid, kind, chat_id, room_id)
 	)`
-	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery, refsQuery} {
+	const sendersQuery = `CREATE TABLE IF NOT EXISTS max_group_senders (
+		receiver_mxid TEXT NOT NULL,
+		chat_id BIGINT NOT NULL,
+		user_id BIGINT NOT NULL,
+		PRIMARY KEY (receiver_mxid, chat_id, user_id)
+	)`
+	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery, refsQuery, sendersQuery} {
 		if _, err := d.db.Exec(q); err != nil {
 			return fmt.Errorf("query error (%s): %w", q, err)
 		}

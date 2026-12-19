@@ -216,6 +216,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
+| `sync.group_sender_limit` | No | Optional quota of distinct sender ghosts per login and group. Reservations persist across reopening. Additional authors use labeled bot messages. Set 0 for bot only. Requires manual portals. |
 | `sync.track_ghost_usage` | No | Record contact, owner and room IDs for optional cleanup checks. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |

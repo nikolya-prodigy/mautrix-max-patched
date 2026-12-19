@@ -56,6 +56,8 @@ sync:
   auto_create_dms_on_message: false
   # In manual mode keep contact names and photos private to each Matrix login.
   isolate_contacts: false
+  # Optional sender quota per group and login. Omit for unlimited, 0 for bot only.
+  # group_sender_limit: 25
   # Store contact and portal references for the optional max-cleanup utility.
   track_ghost_usage: false
   # Register senders on demand instead of importing contacts and group members.
