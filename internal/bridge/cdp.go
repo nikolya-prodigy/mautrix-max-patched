@@ -522,7 +522,7 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 			}
 		})()`, nil),
 	); err == nil {
-		log.Printf("[Go Chromedp] Typed phone %s via SendKeys + Event dispatch", phone)
+		log.Printf("[Go Chromedp] Typed phone via SendKeys + Event dispatch")
 
 		sess.takeScreenshotAndSend(ctx, ctrlRoom, "/tmp/cdp_step2_phone_form.png", step2Caption)
 

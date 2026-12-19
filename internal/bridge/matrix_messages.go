@@ -116,7 +116,7 @@ func handleOutgoingMatrixLocation(ctx context.Context, user *User, evt *event.Ev
 	registerOutgoingCID(sentCID, evt.ID)
 	_, err := client.SendMessageWithAttachesCID(targetChatID, sentCID, "", attaches)
 	if err == nil {
-		log.Printf("[Matrix -> MAX Location SUCCESS] Relayed location (lat=%.6f, lon=%.6f) to MAX ChatID=%d", locLat, locLon, targetChatID)
+		log.Printf("[Matrix -> MAX Location SUCCESS] Relayed location to MAX ChatID=%d", targetChatID)
 	} else {
 		rollbackOutgoingCID(sentCID)
 		log.Printf("[Matrix -> MAX Location ERROR] %v", err)
@@ -263,24 +263,24 @@ func handleOutgoingMatrixMessage(ctx context.Context, user *User, evt *event.Eve
 	if isMatrixEdit && targetMatrixEventID != "" {
 		maxMsgID := getMaxMsgIDForEventID(targetMatrixEventID)
 		if maxMsgID != 0 {
-			log.Printf("[Matrix -> MAX Edit] Editing MAX MsgID=%d for EventID=%s with new text '%s'", maxMsgID, targetMatrixEventID, body)
+			log.Printf("[Matrix -> MAX Edit] Editing MAX MsgID=%d for EventID=%s", maxMsgID, targetMatrixEventID)
 			_, err = client.EditMessageCID(targetChatID, sentCID, maxMsgID, body)
 		} else {
-			log.Printf("[Matrix -> MAX Relay] Message '%s' to ChatID=%d (edit fallback)", body, targetChatID)
+			log.Printf("[Matrix -> MAX Relay] Message to ChatID=%d (edit fallback)", targetChatID)
 			_, err = client.SendMessageCID(targetChatID, sentCID, body)
 		}
 	} else if isMatrixReply && replyTargetEventID != "" {
 		maxMsgID := getMaxMsgIDForEventID(replyTargetEventID)
 		cleanReplyBody := cleanMatrixReplyBody(body)
 		if maxMsgID != 0 {
-			log.Printf("[Matrix -> MAX Reply] Replying to MAX MsgID=%d (EventID=%s) with text '%s'", maxMsgID, replyTargetEventID, cleanReplyBody)
+			log.Printf("[Matrix -> MAX Reply] Replying to MAX MsgID=%d (EventID=%s)", maxMsgID, replyTargetEventID)
 			_, err = client.SendMessageWithReplyCID(targetChatID, sentCID, cleanReplyBody, maxMsgID)
 		} else {
-			log.Printf("[Matrix -> MAX Relay] Message '%s' to ChatID=%d (reply fallback)", cleanReplyBody, targetChatID)
+			log.Printf("[Matrix -> MAX Relay] Message to ChatID=%d (reply fallback)", targetChatID)
 			_, err = client.SendMessageCID(targetChatID, sentCID, cleanReplyBody)
 		}
 	} else {
-		debugLog("[Matrix -> MAX Relay] Message '%s' to ChatID=%d", body, targetChatID)
+		debugLog("[Matrix -> MAX Relay] Message to ChatID=%d", targetChatID)
 		_, err = client.SendMessageCID(targetChatID, sentCID, body)
 	}
 	if err != nil {

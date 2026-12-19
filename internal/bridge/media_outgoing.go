@@ -287,7 +287,7 @@ func handleOutgoingMatrixImage(ctx context.Context, user *User, evt *event.Event
 		if photoToken != "" {
 			sentPhotoTokens.Store(photoToken, true)
 		}
-		log.Printf("[Matrix -> MAX Image] UploadPhoto success, Token=%s", photoToken)
+		log.Printf("[Matrix -> MAX Image] UploadPhoto success")
 
 		previewData, imgW, imgH, previewErr := generatePhotoPreview(converted)
 		if previewErr != nil {
@@ -307,7 +307,7 @@ func handleOutgoingMatrixImage(ctx context.Context, user *User, evt *event.Event
 			log.Printf("[Matrix -> MAX Image ERROR] SendPhotoMessageFullWithReply failed: %v", err)
 			sendEncryptedNotice(ctx, rID, fmt.Sprintf("Ошибка отправки фото в MAX: %v", err))
 		} else {
-			log.Printf("[Matrix -> MAX Image SUCCESS] Sent inline photo card with previewData (%dx%d) caption=%q (token=%s, cid=%d, replyTo=%d) to MAX ChatID=%d!", imgW, imgH, caption, photoToken, sentCID, replyToMaxMsgID, chatID)
+			log.Printf("[Matrix -> MAX Image SUCCESS] Sent inline photo card with previewData (%dx%d) (cid=%d, replyTo=%d) to MAX ChatID=%d!", imgW, imgH, sentCID, replyToMaxMsgID, chatID)
 		}
 	}(user, roomID, targetChatID, mediaURL, fileName, fileEnc, evtID, replyTargetEventID)
 }
@@ -378,7 +378,7 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 			log.Printf("[Matrix -> MAX File ERROR] SendFileMessageWithReply failed: %v", err)
 			sendEncryptedNotice(ctx, rID, fmt.Sprintf("Ошибка отправки файла в MAX: %v", err))
 		} else {
-			log.Printf("[Matrix -> MAX File SUCCESS] Sent file (id=%d, token=%s, name=%s, cid=%d, replyTo=%d) to MAX ChatID=%d!", fileID, fileToken, fName, sentCID, replyToMaxMsgID, chatID)
+			log.Printf("[Matrix -> MAX File SUCCESS] Sent file (id=%d, cid=%d, replyTo=%d) to MAX ChatID=%d!", fileID, sentCID, replyToMaxMsgID, chatID)
 		}
 	}(user, roomID, targetChatID, mediaURL, fileName, fileEnc, evtID, replyTargetEventID)
 }

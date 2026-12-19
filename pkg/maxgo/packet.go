@@ -151,7 +151,7 @@ func DecodePacket(data []byte) (*Packet, error) {
 		dec.SetCustomStructTag("msgpack")
 		val, err := DecodeAnyMsgpack(dec)
 		if err != nil {
-			log.Printf("[MsgPack Decode Fail] Opcode=%d Cmd=%d Flags=%d payloadLen=%d err=%v rawBytes=%v", pkt.Opcode, pkt.Cmd, flags, len(payloadData), err, payloadData)
+			log.Printf("[MsgPack Decode Fail] Opcode=%d Cmd=%d Flags=%d payloadLen=%d err=%v", pkt.Opcode, pkt.Cmd, flags, len(payloadData), err)
 			pkt.Payload = map[string]interface{}{"raw_bytes": payloadData, "error": err.Error()}
 		} else {
 			pkt.Payload = val

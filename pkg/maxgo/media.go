@@ -336,7 +336,7 @@ func (c *Client) UploadPhoto(ctx context.Context, chatID int64, imgBytes []byte,
 		return "", fmt.Errorf("failed to read upload response: %w", err)
 	}
 
-	log.Printf("UPLOAD RESPONSE (HTTP %d): %s", resp.StatusCode, string(respBytes))
+	log.Printf("UPLOAD RESPONSE (HTTP %d)", resp.StatusCode)
 	var res struct {
 		Photos map[string]struct {
 			Token string `json:"token"`
@@ -344,7 +344,7 @@ func (c *Client) UploadPhoto(ctx context.Context, chatID int64, imgBytes []byte,
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(respBytes, &res); err != nil {
-		return "", fmt.Errorf("failed to parse upload JSON (%s): %w", string(respBytes), err)
+		return "", fmt.Errorf("failed to parse upload JSON: %w", err)
 	}
 
 	targetPhotoID := ""
@@ -355,17 +355,17 @@ func (c *Client) UploadPhoto(ctx context.Context, chatID int64, imgBytes []byte,
 	if len(res.Photos) > 0 {
 		if targetPhotoID != "" {
 			if p, ok := res.Photos[targetPhotoID]; ok && p.Token != "" {
-				log.Printf("[UploadPhoto MATCH] Matched target photoID '%s' -> Token: %s", targetPhotoID, p.Token)
+				log.Printf("[UploadPhoto MATCH] Matched target photoID '%s'", targetPhotoID)
 				return p.Token, nil
 			}
 		}
 		if p, ok := res.Photos["0"]; ok && p.Token != "" {
-			log.Printf("[UploadPhoto MATCH] Matched index '0' -> Token: %s", p.Token)
+			log.Printf("[UploadPhoto MATCH] Matched index '0'")
 			return p.Token, nil
 		}
 		for k, p := range res.Photos {
 			if p.Token != "" {
-				log.Printf("[UploadPhoto MATCH] Fallback to key '%s' -> Token: %s", k, p.Token)
+				log.Printf("[UploadPhoto MATCH] Fallback to key '%s'", k)
 				return p.Token, nil
 			}
 		}
@@ -375,7 +375,7 @@ func (c *Client) UploadPhoto(ctx context.Context, chatID int64, imgBytes []byte,
 		return res.Token, nil
 	}
 
-	return "", fmt.Errorf("no photo token returned in upload response: %s", string(respBytes))
+	return "", fmt.Errorf("no photo token returned in upload response")
 }
 
 // RequestFileDownloadURL requests a direct HTTP download URL for a file attachment (Opcode 88).
@@ -542,8 +542,7 @@ func (c *Client) UploadFile(ctx context.Context, fileBytes []byte, fileName stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		respBytes, _ := io.ReadAll(resp.Body)
-		return 0, "", fmt.Errorf("file upload POST returned status %d: %s", resp.StatusCode, string(respBytes))
+		return 0, "", fmt.Errorf("file upload POST returned status %d", resp.StatusCode)
 	}
 
 	return resFileID, resToken, nil

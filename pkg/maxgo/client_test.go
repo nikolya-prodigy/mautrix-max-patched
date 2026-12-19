@@ -2,6 +2,7 @@ package maxgo
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,6 +91,16 @@ func (m *mockMaxWSServer) connAt(idx int) *websocket.Conn {
 
 func TestClientConnectHandshakeAndAuthReady(t *testing.T) {
 	t.Run("ConnectWithTokenWaitsForAuthACK", func(t *testing.T) {
+		var logs strings.Builder
+		original := log.Writer()
+		log.SetOutput(&logs)
+		defer func() {
+			log.SetOutput(original)
+			if strings.Contains(logs.String(), "secret-token") || strings.Contains(logs.String(), "private-profile-name") {
+				t.Error("WebSocket logs exposed authentication or profile data")
+			}
+		}()
+
 		srv := newMockMaxWSServer(t, nil)
 		srv.handler = func(conn *websocket.Conn, pkt *Packet) {
 			switch pkt.Opcode {
@@ -98,7 +109,7 @@ func TestClientConnectHandshakeAndAuthReady(t *testing.T) {
 			case OpcodeLoginToken:
 				time.Sleep(35 * time.Millisecond)
 				_ = srv.sendPacket(conn, 1, pkt.Seq, OpcodeLoginToken, map[string]interface{}{
-					"profile": map[string]interface{}{"id": NewMaxID(777)},
+					"profile": map[string]interface{}{"id": NewMaxID(777), "name": "private-profile-name"},
 				})
 			}
 		}

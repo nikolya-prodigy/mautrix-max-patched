@@ -841,7 +841,7 @@ func sendGhostE2EEEdit(ctx context.Context, roomID id.RoomID, targetEventID id.E
 		}
 	} else if resp != nil && resp.EventID != "" {
 		selfRelayedEventIDs.Store(resp.EventID, true)
-		log.Printf("[Ghost Edit SUCCESS] Edited event %s in room %s to '%s'", targetEventID, roomID, newText)
+		log.Printf("[Ghost Edit SUCCESS] Edited event %s in room %s", targetEventID, roomID)
 		return resp.EventID
 	}
 	return ""
@@ -952,7 +952,7 @@ func sendGhostE2EEReply(ctx context.Context, roomID id.RoomID, targetEventID id.
 		}
 	} else if resp != nil && resp.EventID != "" {
 		selfRelayedEventIDs.Store(resp.EventID, true)
-		log.Printf("[Ghost Reply SUCCESS] Sent reply (targetEvent=%s) in room %s: '%s'", targetEventID, roomID, replyText)
+		log.Printf("[Ghost Reply SUCCESS] Sent reply (targetEvent=%s) in room %s", targetEventID, roomID)
 		return resp.EventID
 	}
 	return ""

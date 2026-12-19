@@ -80,8 +80,7 @@ func startMatrixEventProcessors(ctx context.Context) {
 		log.Printf("[AS Processor] Listening on as.ToDeviceEvents channel...")
 		for evt := range as.ToDeviceEvents {
 			if cryptoHelper != nil && cryptoHelper.Machine() != nil {
-				rawBytes, _ := json.Marshal(evt.Content.Raw)
-				debugLog("[ToDevice Key Recv] Type=%s, Sender=%s, Content=%s", evt.Type.Type, evt.Sender, string(rawBytes))
+				debugLog("[ToDevice Key Recv] Type=%s, Sender=%s", evt.Type.Type, evt.Sender)
 				// Reset cached Parsed before ParseRaw to avoid "content is already parsed" errors.
 				evt.Content.Parsed = nil
 				var parseErr error
@@ -413,8 +412,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 				log.Printf("[Relay Loop Filter] Skipped decrypted event %s (net.mautrix.max.relayed)", evt.ID)
 				return
 			}
-			rawJSON, _ := json.Marshal(decrypted.Content.Raw)
-			log.Printf("[DECRYPTED EVENT DUMP] EventID=%s, Type=%s, Raw=%s", evt.ID, evt.Type.Type, string(rawJSON))
+			debugLog("[Decrypted Event] EventID=%s, Type=%s", evt.ID, evt.Type.Type)
 		}
 		evt.Content.ParseRaw(evt.Type)
 	}
@@ -508,7 +506,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 	}
 
 	if body != "" {
-		debugLog("[AS Event] Room=%s, Sender=%s, Body='%s'", evt.RoomID, evt.Sender, body)
+		debugLog("[AS Event] Room=%s, Sender=%s", evt.RoomID, evt.Sender)
 	}
 
 	var mxcURL id.ContentURIString
@@ -551,7 +549,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 					var ef attachment.EncryptedFile
 					if err := json.Unmarshal(fileBytes, &ef); err == nil {
 						encFile = &ef
-						log.Printf("[Raw Evt Parse] Extracted EncryptedFile from raw content map: URL=%s", mxcURL)
+						log.Printf("[Raw Evt Parse] Extracted EncryptedFile from raw content map")
 					}
 				}
 			}

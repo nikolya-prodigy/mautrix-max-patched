@@ -43,7 +43,7 @@ func (c *Client) SearchByPhone(phone string) error {
 	payload := map[string]interface{}{
 		"phone": phone,
 	}
-	log.Printf("[MAX SearchByPhone] Searching phone=%s (Opcode %d)", phone, OpcodeSearchByPhone)
+	log.Printf("[MAX SearchByPhone] Searching by phone (Opcode %d)", OpcodeSearchByPhone)
 	return c.SendPacket(0, OpcodeSearchByPhone, payload)
 }
 

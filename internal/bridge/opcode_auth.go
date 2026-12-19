@@ -28,7 +28,7 @@ func handleServerError(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		msgStr, _ := payloadMap["message"].(string)
 
 		if strings.Contains(errMsg, "auth.token-invalid") || strings.Contains(errMsg, "login.token") || strings.Contains(msgStr, "FAIL_LOGIN_TOKEN") {
-			log.Printf("[MAX Auth Invalid] Session token was revoked or expired (error=%s msg=%s)! Resetting session for user %v.", errMsg, msgStr, u)
+			log.Printf("[MAX Auth Invalid] Session token was revoked or expired. Resetting session.")
 			if u != nil {
 				u.Logout(ctx)
 				if u.MXID == GetAdminMXID() {
@@ -234,7 +234,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					}
 					continue
 				}
-				log.Printf("[Auth Contact] userID=%d name=%q avatar=%q", uid, name, avatarURL)
+				log.Printf("[Auth Contact] userID=%d", uid)
 				go func(userID int64, displayName, avatar string) {
 					bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer cancel()
@@ -399,7 +399,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				}
 			}
 
-			log.Printf("[Auth Chat] chatID=%d title=%q type=%q icon=%q desc=%q lastMsgID=%d fullMap=%+v", cid, title, chatType, baseIconUrl, description, lastMsgID, chatMap)
+			log.Printf("[Auth Chat] chatID=%d type=%q lastMsgID=%d", cid, chatType, lastMsgID)
 
 			if user != nil && lastMsgID != 0 {
 				user.mu.Lock()
@@ -472,7 +472,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					}
 					
 					if shouldCreate && !AppConfig.Sync.ManualPortals {
-						log.Printf("[AuthPayload] Creating portal for group chatID=%d title=%q type=%q", cid, title, chatType)
+						log.Printf("[AuthPayload] Creating portal for group chatID=%d type=%q", cid, chatType)
 						if chatType == "" {
 							chatType = "CHAT"
 						}
@@ -553,7 +553,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					}
 					if !hasRoom && AppConfig.Sync.CreateDMs && !AppConfig.Sync.ManualPortals {
 						if contactTitle != "" {
-							log.Printf("[AuthPayload] Creating portal for dialog chatID=%d partnerID=%d title=%q", cid, partnerID, contactTitle)
+							log.Printf("[AuthPayload] Creating portal for dialog chatID=%d partnerID=%d", cid, partnerID)
 							getOrCreatePortalRoom(ctx, as, user, cid, contactTitle, "DIALOG", "")
 						} else {
 							log.Printf("[AuthPayload] Deferring portal creation for dialog chatID=%d until partnerID=%d is resolved", cid, partnerID)

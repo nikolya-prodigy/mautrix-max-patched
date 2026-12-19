@@ -115,42 +115,42 @@ func (c *Client) JoinChatByLink(ctx context.Context, link string) (map[string]in
 // LeaveChat leaves a group chat or channel (Opcode 58).
 func (c *Client) LeaveChat(ctx context.Context, chatID int64) error {
 	log.Printf("[MAX LeaveChat] Sending Opcode 58 for ChatID=%d", chatID)
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeLeaveChat, map[string]interface{}{
+	_, err := c.SendPacketWithResponse(ctx, 0, OpcodeLeaveChat, map[string]interface{}{
 		"chatId": NewMaxID(chatID),
 	})
 	if err != nil {
 		log.Printf("[MAX LeaveChat] Error for ChatID=%d: %v", chatID, err)
 		return err
 	}
-	log.Printf("[MAX LeaveChat] Successfully left ChatID=%d: %+v", chatID, pkt.Payload)
+	log.Printf("[MAX LeaveChat] Successfully left ChatID=%d", chatID)
 	return nil
 }
 
 // DeleteChat permanently deletes a chat or dialog (Opcode 52).
 func (c *Client) DeleteChat(ctx context.Context, chatID int64) error {
 	log.Printf("[MAX DeleteChat] Sending Opcode 52 for ChatID=%d", chatID)
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeDeleteChat, map[string]interface{}{
+	_, err := c.SendPacketWithResponse(ctx, 0, OpcodeDeleteChat, map[string]interface{}{
 		"chatId": NewMaxID(chatID),
 	})
 	if err != nil {
 		log.Printf("[MAX DeleteChat] Error for ChatID=%d: %v", chatID, err)
 		return err
 	}
-	log.Printf("[MAX DeleteChat] Successfully deleted ChatID=%d: %+v", chatID, pkt.Payload)
+	log.Printf("[MAX DeleteChat] Successfully deleted ChatID=%d", chatID)
 	return nil
 }
 
 // ClearChat clears message history in a chat (Opcode 54).
 func (c *Client) ClearChat(ctx context.Context, chatID int64) error {
 	log.Printf("[MAX ClearChat] Sending Opcode 54 for ChatID=%d", chatID)
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeClearChat, map[string]interface{}{
+	_, err := c.SendPacketWithResponse(ctx, 0, OpcodeClearChat, map[string]interface{}{
 		"chatId": NewMaxID(chatID),
 	})
 	if err != nil {
 		log.Printf("[MAX ClearChat] Error for ChatID=%d: %v", chatID, err)
 		return err
 	}
-	log.Printf("[MAX ClearChat] Successfully cleared ChatID=%d: %+v", chatID, pkt.Payload)
+	log.Printf("[MAX ClearChat] Successfully cleared ChatID=%d", chatID)
 	return nil
 }
 
@@ -167,12 +167,12 @@ func (c *Client) AddChatMembers(ctx context.Context, chatID int64, userIDs []int
 		"showHistory": true,
 	}
 	log.Printf("[MAX AddChatMembers] Adding %d users to ChatID=%d (Opcode %d)", len(userIDs), chatID, OpcodeChatAction)
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeChatAction, payload)
+	_, err := c.SendPacketWithResponse(ctx, 0, OpcodeChatAction, payload)
 	if err != nil {
 		log.Printf("[MAX AddChatMembers] Error for ChatID=%d: %v", chatID, err)
 		return err
 	}
-	log.Printf("[MAX AddChatMembers] Successfully added users to ChatID=%d: %+v", chatID, pkt.Payload)
+	log.Printf("[MAX AddChatMembers] Successfully added users to ChatID=%d", chatID)
 	return nil
 }
 
@@ -184,12 +184,12 @@ func (c *Client) RemoveChatMember(ctx context.Context, chatID int64, userID int6
 		"operation": "remove",
 	}
 	log.Printf("[MAX RemoveChatMember] Removing UserID=%d from ChatID=%d (Opcode %d)", userID, chatID, OpcodeChatAction)
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeChatAction, payload)
+	_, err := c.SendPacketWithResponse(ctx, 0, OpcodeChatAction, payload)
 	if err != nil {
 		log.Printf("[MAX RemoveChatMember] Error for ChatID=%d: %v", chatID, err)
 		return err
 	}
-	log.Printf("[MAX RemoveChatMember] Successfully removed UserID=%d from ChatID=%d: %+v", userID, chatID, pkt.Payload)
+	log.Printf("[MAX RemoveChatMember] Successfully removed UserID=%d from ChatID=%d", userID, chatID)
 	return nil
 }
 

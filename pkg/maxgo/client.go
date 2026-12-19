@@ -565,7 +565,7 @@ func (c *Client) SendPacketGetSeq(cmd uint8, opcode int16, payload interface{}) 
 		return 0, fmt.Errorf("failed to write WS binary message: %w", err)
 	}
 
-	log.Printf("[MAX WS SEND] Cmd=%d Seq=%d Opcode=%d Payload=%+v", cmd, seq, opcode, payload)
+	log.Printf("[MAX WS SEND] Cmd=%d Seq=%d Opcode=%d", cmd, seq, opcode)
 	return seq, nil
 }
 
@@ -804,7 +804,7 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, closedCh ch
 				continue
 			}
 
-			log.Printf("[MAX WS RECV] Cmd=%d Seq=%d Opcode=%d Flags=%d Payload=%+v", pkt.Cmd, pkt.Seq, pkt.Opcode, pkt.Flags, pkt.Payload)
+			log.Printf("[MAX WS RECV] Cmd=%d Seq=%d Opcode=%d Flags=%d", pkt.Cmd, pkt.Seq, pkt.Opcode, pkt.Flags)
 
 			// Reply to server ping requests (Opcode 1).
 			if pkt.Cmd == 0 && pkt.Opcode == 1 {

@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"runtime/debug"
@@ -79,9 +78,8 @@ func RouteUserPacket(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	dispatchOpcode(ctx, u, pkt)
 
 	if isDebugMode && pkt.Opcode != 132 {
-		payloadJSON, _ := json.Marshal(pkt.Payload)
-		debugLog("[MAX PACKET DUMP (%s)] Opcode=%d Cmd=%d Seq=%d Payload=%s",
-			u.MXID, pkt.Opcode, pkt.Cmd, pkt.Seq, string(payloadJSON))
+		debugLog("[MAX PACKET (%s)] Opcode=%d Cmd=%d Seq=%d",
+			u.MXID, pkt.Opcode, pkt.Cmd, pkt.Seq)
 	}
 }
 

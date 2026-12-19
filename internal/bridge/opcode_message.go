@@ -771,7 +771,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	}()
 
 	if isSentByUs && !isEdited {
-		log.Printf("[MAX Recv Message DEDUP] CID=%d or Token=%s already sent by us in ChatID=%d — creating portal only", recvCID, fileToken, chatID)
+		log.Printf("[MAX Recv Message DEDUP] CID=%d already sent by us in ChatID=%d — creating portal only", recvCID, chatID)
 		if recvCID != 0 {
 			if evtIDVal, ok := cidToEventID.LoadAndDelete(recvCID); ok {
 				if evtID, ok := evtIDVal.(id.EventID); ok && msgID != 0 {
@@ -1015,7 +1015,7 @@ func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			}
 			isSelfSender := (senderID != 0 && senderID == myViewerID)
 
-			log.Printf("[MAX Recv Message SUCCESS] ChatID=%d, SenderID=%d, ViewerID=%d, IsSelf=%v, Text=%s, ImageURL=%s, IsLoc=%v", chatID, senderID, myViewerID, isSelfSender, text, imageURL, isLocationMsg)
+			log.Printf("[MAX Recv Message SUCCESS] ChatID=%d, SenderID=%d, ViewerID=%d, IsSelf=%v, IsLoc=%v", chatID, senderID, myViewerID, isSelfSender, isLocationMsg)
 
 			if !isSelfSender && senderID > 0 {
 				recordContactActivity(senderID)
