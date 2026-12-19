@@ -351,7 +351,9 @@ func handleOpcodeSendResponse(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 			if pending != nil {
 				chatToUserID.Store(newChatID, pending.ContactID)
-				contactNames.Store(newChatID, pending.ContactName)
+				if !AppConfig.Sync.IsolateContacts {
+					contactNames.Store(newChatID, pending.ContactName)
+				}
 				if u != nil {
 					u.mu.Lock()
 					u.PortalTitles[newChatID] = pending.ContactName

@@ -550,7 +550,9 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 						var targetNames []string
 						for _, uid := range targetUIDs {
 							var tName string
-							if AppConfig.Sync.useLazyGhosts() {
+							if AppConfig.Sync.IsolateContacts {
+								tName = u.privateContact(uid).name
+							} else if AppConfig.Sync.useLazyGhosts() {
 								tName, _ = lookupCachedOrDBContact(uid)
 							} else {
 								tName, _ = resolveContactProfileForUser(ctx, u, uid)
@@ -1037,7 +1039,11 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 				if isSelfSender {
 					partnerID = 0
 				}
-				if _, cached := ghostAvatars.Load(partnerID); cached || globalDB != nil || u.GetPortalAvatar(chatID) != "" || u.GetPortalAvatar(partnerID) != "" {
+				if AppConfig.Sync.IsolateContacts {
+					if u.privatePortalAvatar(chatID) != "" {
+						go checkAndUpdatePortalAvatar(ctx, as, u, chatID, partnerID, title, pRoomID)
+					}
+				} else if _, cached := ghostAvatars.Load(partnerID); cached || globalDB != nil || u.GetPortalAvatar(chatID) != "" || u.GetPortalAvatar(partnerID) != "" {
 					go checkAndUpdatePortalAvatar(ctx, as, u, chatID, partnerID, title, pRoomID)
 				}
 			}

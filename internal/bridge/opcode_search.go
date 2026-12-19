@@ -22,17 +22,20 @@ type PendingSearchResult struct {
 }
 
 var (
-	pendingSearchRoom     sync.Map // string(MXID) or "search" -> id.RoomID
-	pendingSearchMu       sync.Mutex
-	lastPendingSearch     *PendingSearchResult
-	userPendingSearches   sync.Map // string(MXID) -> *PendingSearchResult
-	pendingCreateDialogs  sync.Map // CID (int64) -> *PendingSearchResult
-	pendingUsersToDialog  sync.Map // UserID (int64) -> *PendingSearchResult
+	pendingSearchRoom    sync.Map // string(MXID) or "search" -> id.RoomID
+	pendingSearchMu      sync.Mutex
+	lastPendingSearch    *PendingSearchResult
+	userPendingSearches  sync.Map // string(MXID) -> *PendingSearchResult
+	pendingCreateDialogs sync.Map // CID (int64) -> *PendingSearchResult
+	pendingUsersToDialog sync.Map // UserID (int64) -> *PendingSearchResult
 )
 
 func setUserPendingSearch(u *User, res *PendingSearchResult) {
 	if u != nil && u.MXID != "" {
 		userPendingSearches.Store(string(u.MXID), res)
+	}
+	if AppConfig.Sync.IsolateContacts {
+		return
 	}
 	pendingSearchMu.Lock()
 	lastPendingSearch = res
@@ -45,6 +48,9 @@ func getUserPendingSearch(u *User) *PendingSearchResult {
 			return val.(*PendingSearchResult)
 		}
 	}
+	if AppConfig.Sync.IsolateContacts {
+		return nil
+	}
 	pendingSearchMu.Lock()
 	defer pendingSearchMu.Unlock()
 	return lastPendingSearch
@@ -53,6 +59,9 @@ func getUserPendingSearch(u *User) *PendingSearchResult {
 func clearUserPendingSearch(u *User) {
 	if u != nil && u.MXID != "" {
 		userPendingSearches.Delete(string(u.MXID))
+	}
+	if AppConfig.Sync.IsolateContacts {
+		return
 	}
 	pendingSearchMu.Lock()
 	lastPendingSearch = nil
@@ -69,7 +78,7 @@ func handleOpcodeSearchResult(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			replyRoom = u.GetControlRoom()
 		}
 	}
-	if replyRoom == "" {
+	if replyRoom == "" && !AppConfig.Sync.IsolateContacts {
 		if rVal, ok := pendingSearchRoom.LoadAndDelete("search"); ok {
 			replyRoom = rVal.(id.RoomID)
 		}
@@ -123,7 +132,11 @@ func handleOpcodeSearchResult(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 	}
 
-	if contactID != 0 && avatarURL == "" {
+	if AppConfig.Sync.IsolateContacts {
+		if avatarURL == "" {
+			avatarURL = u.privateContact(contactID).avatarURL
+		}
+	} else if contactID != 0 && avatarURL == "" {
 		if globalDB != nil {
 			if _, dbAv, err := globalDB.GetContact(contactID); err == nil && dbAv != "" {
 				avatarURL = dbAv
@@ -157,14 +170,18 @@ func handleOpcodeSearchResult(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	}
 	setUserPendingSearch(u, pending)
 
-	contactNames.Store(contactID, contactName)
-	if avatarURL != "" {
-		ghostAvatars.Store(contactID, avatarURL)
+	if AppConfig.Sync.IsolateContacts {
+		u.rememberPrivateContact(contactID, contactName, avatarURL)
+	} else {
+		contactNames.Store(contactID, contactName)
+		if avatarURL != "" {
+			ghostAvatars.Store(contactID, avatarURL)
+		}
+		if globalDB != nil {
+			_ = globalDB.SaveContact(contactID, contactName, avatarURL)
+		}
 	}
-	if globalDB != nil {
-		_ = globalDB.SaveContact(contactID, contactName, avatarURL)
-	}
-	if avatarURL != "" && u != nil {
+	if avatarURL != "" && u != nil && !AppConfig.Sync.IsolateContacts {
 		u.mu.Lock()
 		u.PortalAvatars[contactID] = avatarURL
 		u.mu.Unlock()
@@ -179,5 +196,5 @@ func handleOpcodeSearchResult(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	msg += "<br/>Создать комнату? Ответьте: <code>да</code> / <code>нет</code>"
 
 	sendEncryptedNotice(ctx, replyRoom, msg)
-	log.Printf("[Search Result] Found UserID=%d Name=%q, awaiting confirmation", contactID, contactName)
+	log.Printf("[Search Result] Found UserID=%d, awaiting confirmation", contactID)
 }

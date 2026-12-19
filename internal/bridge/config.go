@@ -38,6 +38,7 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
+	IsolateContacts        bool `yaml:"isolate_contacts,omitempty"`
 	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
 	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
 	ManualPortals          bool `yaml:"manual_portals,omitempty"`
@@ -232,6 +233,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoSizeMB = 50
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.ManualPortals = false
+	cfg.Sync.IsolateContacts = false
 	cfg.Sync.AutoCreateDMsOnMessage = false
 	cfg.Sync.TrackGhostUsage = false
 	cfg.Sync.LazyGhosts = false
@@ -253,6 +255,9 @@ func LoadConfig(path string) error {
 
 	if cfg.Sync.AutoCreateDMsOnMessage && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.auto_create_dms_on_message requires sync.manual_portals: true")
+	}
+	if cfg.Sync.IsolateContacts && !cfg.Sync.ManualPortals {
+		return fmt.Errorf("sync.isolate_contacts requires sync.manual_portals: true")
 	}
 
 	if cfg.Bridge.DisconnectNoticeDelay <= 0 {

@@ -242,6 +242,10 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				}
 			}
 
+			if AppConfig.Sync.IsolateContacts {
+				user.rememberPrivateContact(uid, name, avatarURL)
+				continue
+			}
 			if name != "" {
 				contactNames.Store(uid, name)
 				if AppConfig.Sync.useLazyGhosts() {
@@ -434,7 +438,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 				if user != nil {
 					user.mu.Lock()
 					if title != "" && !strings.HasPrefix(title, "Пользователь ") && !strings.HasPrefix(title, "Чат ") {
-						if !isSaved {
+						if !isSaved && !AppConfig.Sync.IsolateContacts {
 							contactNames.Store(cid, title)
 						}
 						user.PortalTitles[cid] = title
@@ -533,7 +537,9 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					log.Printf("[Auth ChatID→UserID] Mapped 1-on-1 dialog chatID=%d → partner userID=%d", cid, partnerID)
 
 					contactTitle := ""
-					if cName, ok := contactNames.Load(partnerID); ok && cName.(string) != "" {
+					if AppConfig.Sync.IsolateContacts {
+						contactTitle = user.privateContact(partnerID).name
+					} else if cName, ok := contactNames.Load(partnerID); ok && cName.(string) != "" {
 						contactTitle = cName.(string)
 					} else if globalDB != nil {
 						if name, _, err := globalDB.GetContact(partnerID); err == nil && name != "" {
@@ -544,12 +550,16 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 
 					if user != nil {
 						user.mu.Lock()
-						if av, ok := user.PortalAvatars[partnerID]; ok && av != "" {
+						if AppConfig.Sync.IsolateContacts {
+							if av := user.privateContact(partnerID).avatarURL; av != "" {
+								user.PortalAvatars[cid] = av
+							}
+						} else if av, ok := user.PortalAvatars[partnerID]; ok && av != "" {
 							user.PortalAvatars[cid] = av
 						}
 						if contactTitle != "" {
 							user.PortalTitles[cid] = contactTitle
-						} else if nm, ok := user.PortalTitles[partnerID]; ok && nm != "" {
+						} else if nm, ok := user.PortalTitles[partnerID]; !AppConfig.Sync.IsolateContacts && ok && nm != "" {
 							if user.PortalTitles[cid] == "" || strings.HasPrefix(user.PortalTitles[cid], "Chat ") {
 								user.PortalTitles[cid] = nm
 							}

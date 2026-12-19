@@ -501,7 +501,9 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 			if AppConfig.Bridge.AvatarBadge {
 				var cachedRawAv string
 				var pID int64
-				if user != nil {
+				if AppConfig.Sync.IsolateContacts {
+					cachedRawAv = user.privatePortalAvatar(chatID)
+				} else if user != nil {
 					cachedRawAv = user.GetPortalAvatar(chatID)
 					if cachedRawAv == "" {
 						if mappedUID, ok := user.ChatToUserID.Load(chatID); ok {
@@ -574,7 +576,9 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 	if AppConfig.Bridge.AvatarBadge {
 		var rawAvatarURL string
 		var partnerID int64
-		if user != nil {
+		if AppConfig.Sync.IsolateContacts {
+			rawAvatarURL = user.privatePortalAvatar(chatID)
+		} else if user != nil {
 			user.mu.RLock()
 			rawAvatarURL = user.PortalAvatars[chatID]
 			if rawAvatarURL == "" && chatID < 0 {
@@ -613,7 +617,9 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 	if initialAvatarMXC == "" {
 		var avatarURL string
 		var partnerID int64
-		if user != nil {
+		if AppConfig.Sync.IsolateContacts {
+			avatarURL = user.privatePortalAvatar(chatID)
+		} else if user != nil {
 			user.mu.RLock()
 			avatarURL = user.PortalAvatars[chatID]
 			if avatarURL == "" && chatID < 0 {
@@ -802,7 +808,7 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 
 	// Persist portal links on the user profile and roomToChatID map.
 	SetRoomChatIDMapping(createResp.RoomID, chatID)
-	if title != "" && title != fmt.Sprintf("MAX Chat %d", chatID) {
+	if !AppConfig.Sync.IsolateContacts && title != "" && title != fmt.Sprintf("MAX Chat %d", chatID) {
 		contactNames.Store(chatID, title)
 	}
 
@@ -1323,7 +1329,12 @@ func checkAndUpdatePortalAvatar(ctx context.Context, as *appservice.AppService, 
 	}
 
 	var realAvatar string
-	if av, ok := ghostAvatars.Load(partnerID); ok && av != nil {
+	if AppConfig.Sync.IsolateContacts {
+		realAvatar = u.privatePortalAvatar(chatID)
+		if realAvatar == "" {
+			return
+		}
+	} else if av, ok := ghostAvatars.Load(partnerID); ok && av != nil {
 		if avStr, okStr := av.(string); okStr && avStr != "" {
 			realAvatar = avStr
 		}
@@ -1385,7 +1396,7 @@ func checkAndUpdatePortalAvatar(ctx context.Context, as *appservice.AppService, 
 			if u != nil {
 				u.mu.Lock()
 				u.PortalAvatars[chatID] = realAvatar
-				if partnerID != 0 {
+				if partnerID != 0 && !AppConfig.Sync.IsolateContacts {
 					u.PortalAvatars[partnerID] = realAvatar
 				}
 				u.mu.Unlock()

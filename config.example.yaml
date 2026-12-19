@@ -54,6 +54,8 @@ sync:
   manual_portals: false
   # Optional exception in manual mode: open a DM on its first live incoming message.
   auto_create_dms_on_message: false
+  # In manual mode keep contact names and photos private to each Matrix login.
+  isolate_contacts: false
   # Store contact and portal references for the optional max-cleanup utility.
   track_ghost_usage: false
   # Register senders on demand instead of importing contacts and group members.

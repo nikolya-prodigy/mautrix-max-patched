@@ -49,6 +49,18 @@ func debugLog(format string, v ...any) {
 
 // getKnownContactTitleForUser returns a cached contact or chat title for user u.
 func getKnownContactTitleForUser(u *User, chatID int64) (string, bool) {
+	if AppConfig.Sync.IsolateContacts {
+		if u == nil {
+			return "", false
+		}
+		if info := u.privateDialogContact(chatID); info.name != "" {
+			return info.name, true
+		}
+		u.mu.RLock()
+		title := u.PortalTitles[chatID]
+		u.mu.RUnlock()
+		return title, title != ""
+	}
 	if u != nil {
 		if title := u.GetPortalTitle(chatID); title != "" && !strings.HasPrefix(title, "Пользователь ") && !strings.HasPrefix(title, "Чат ") {
 			return title, true
@@ -127,6 +139,9 @@ func getContactTitleForUser(u *User, chatID int64) string {
 
 // getKnownContactTitle looks up a contact title from the global cache without mixing other user sessions.
 func getKnownContactTitle(chatID int64) (string, bool) {
+	if AppConfig.Sync.IsolateContacts {
+		return "", false
+	}
 	if uidVal, ok := chatToUserID.Load(chatID); ok {
 		if uid, ok := uidVal.(int64); ok && uid != 0 {
 			if name, ok := contactNames.Load(uid); ok && name.(string) != "" {

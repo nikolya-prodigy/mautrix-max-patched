@@ -54,7 +54,11 @@ func getSortedChatEntries(u *User) (groups, direct, bots []chatEntry) {
 				}
 			}
 
-			if partnerID != 0 {
+			if AppConfig.Sync.IsolateContacts {
+				if info := u.privateContact(partnerID); info.name != "" {
+					title = info.name
+				}
+			} else if partnerID != 0 {
 				if cName, ok := contactNames.Load(partnerID); ok && cName.(string) != "" {
 					title = cName.(string)
 				} else if globalDB != nil {

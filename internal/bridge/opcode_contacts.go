@@ -213,6 +213,10 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		avatarURL := extractContactAvatarURL(cMap)
 
 		isBot := u.rememberServiceContact(cID, cMap)
+		if AppConfig.Sync.IsolateContacts {
+			u.rememberPrivateContact(cID, displayName, avatarURL)
+			continue
+		}
 
 		if displayName != "" {
 			contactNames.Store(cID, displayName)
@@ -396,7 +400,11 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 
 	avatarURL := extractContactAvatarURL(contactMap)
 
-	log.Printf("[Opcode 131 ContactUpdate] ID=%d name=%q avatar=%q", contactID, displayName, avatarURL)
+	if AppConfig.Sync.IsolateContacts {
+		u.rememberPrivateContact(contactID, displayName, avatarURL)
+		return
+	}
+	log.Printf("[Opcode 131 ContactUpdate] ID=%d", contactID)
 
 	if displayName != "" {
 		contactNames.Store(contactID, displayName)
@@ -586,7 +594,9 @@ func processChatUpdate(ctx context.Context, u *User, chatMap map[string]interfac
 		u.PortalChatTypes[chatID] = cType
 		if title != "" {
 			u.PortalTitles[chatID] = title
-			contactNames.Store(chatID, title)
+			if !AppConfig.Sync.IsolateContacts {
+				contactNames.Store(chatID, title)
+			}
 		}
 		if baseIconUrl != "" {
 			u.PortalAvatars[chatID] = baseIconUrl

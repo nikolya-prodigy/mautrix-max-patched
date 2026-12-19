@@ -243,6 +243,10 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 	}
 	for cid, rid := range user.PortalRooms {
 		if rid == evt.RoomID {
+			if AppConfig.Sync.ManualPortals && user.PortalIgnored[cid] {
+				user.mu.RUnlock()
+				return
+			}
 			targetChatID = cid
 			hasChat = true
 			break
@@ -252,6 +256,9 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 
 	if !hasChat && !isControlRoom {
 		portal, err := globalDB.GetPortalByRoomID(evt.RoomID)
+		if AppConfig.Sync.IsolateContacts && (err != nil || (portal != nil && (portal.ReceiverMXID != user.MXID || portal.Ignored))) {
+			return
+		}
 		if err == nil && portal != nil {
 			targetChatID = portal.ChatID
 			hasChat = true

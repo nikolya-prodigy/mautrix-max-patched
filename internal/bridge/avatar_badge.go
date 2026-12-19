@@ -353,6 +353,9 @@ func resolveTargetUserID(u *User, chatID int64) int64 {
 			}
 		}
 	}
+	if AppConfig.Sync.IsolateContacts {
+		return chatID
+	}
 	if u == nil && globalUserManager != nil {
 		globalUserManager.mu.RLock()
 		for _, user := range globalUserManager.users {
@@ -436,7 +439,7 @@ func getOrGenerateBadgedAvatarFromBytes(ctx context.Context, as *appservice.AppS
 
 	photoHashHex := computeAvatarHash(photoBytes)
 	hashKey := fmt.Sprintf("badge:hash:%d:%s:%s", targetID, photoHashHex, title)
-	if !skipCache {
+	if !skipCache && !AppConfig.Sync.IsolateContacts {
 		if cachedVal, loaded := badgedMXCCache.Load(hashKey); loaded && cachedVal != nil {
 			mxcStr := cachedVal.(string)
 			if cleanURL != "" {
@@ -475,7 +478,7 @@ func getOrGenerateBadgedAvatarMXC(ctx context.Context, as *appservice.AppService
 
 	cleanURL := normalizeAvatarURL(rawURL)
 	urlKey := fmt.Sprintf("badge:url:%d:%s:%s", targetID, cleanURL, title)
-	if cleanURL != "" {
+	if cleanURL != "" && !AppConfig.Sync.IsolateContacts {
 		if cachedVal, loaded := badgedMXCCache.Load(urlKey); loaded && cachedVal != nil {
 			return cachedVal.(string)
 		}
@@ -528,6 +531,8 @@ func SetBadgedRoomAvatarForce(ctx context.Context, as *appservice.AppService, ch
 				_, _ = as.BotIntent().SendStateEvent(ctx, roomID, event.StateTopic, "", map[string]interface{}{"topic": ""})
 			}
 		}
+	} else if rawURL == "" && AppConfig.Sync.IsolateContacts {
+		rawURL = u.privatePortalAvatar(chatID)
 	} else if rawURL == "" && u != nil {
 		rawURL = u.GetPortalAvatar(chatID)
 		if rawURL == "" && chatID > 0 {
@@ -782,7 +787,7 @@ func SetBadgedRoomAvatarForce(ctx context.Context, as *appservice.AppService, ch
 	}
 	if errRoom == nil {
 		log.Printf("[AvatarBadge Room SUCCESS] %s (%s) -> %s", title, roomID, mxcStr)
-		if oldBadgedMXC != "" && oldBadgedMXC != mxcStr {
+		if !AppConfig.Sync.IsolateContacts && oldBadgedMXC != "" && oldBadgedMXC != mxcStr {
 			go deleteSynapseMedia(ctx, oldBadgedMXC)
 		}
 	} else {

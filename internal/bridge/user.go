@@ -83,7 +83,7 @@ type User struct {
 	// Transient mappings
 	SentCIDs         sync.Map // CID (int64) -> sentMessageInfo
 	ChatToUserID     sync.Map // ChatID (int64) -> UserID (int64)
-	ContactNames     sync.Map // UserID (int64) -> string
+	privateContacts  sync.Map // MAX user ID -> contactResolvedInfo, scoped to this login
 	serviceContacts  sync.Map // known MAX bot and official user IDs
 	PendingSMSAuth   *PendingAuthInfo
 
@@ -250,7 +250,7 @@ func (u *User) GetPortalTitle(chatID int64) string {
 	if t, ok := u.PortalTitles[chatID]; ok && t != "" {
 		return t
 	}
-	if t, ok := u.PortalTitles[-chatID]; ok && t != "" {
+	if t, ok := u.PortalTitles[-chatID]; !AppConfig.Sync.ManualPortals && ok && t != "" {
 		return t
 	}
 	return ""
@@ -265,7 +265,7 @@ func (u *User) GetPortalAvatar(chatID int64) string {
 	if a, ok := u.PortalAvatars[chatID]; ok && a != "" {
 		return a
 	}
-	if a, ok := u.PortalAvatars[-chatID]; ok && a != "" {
+	if a, ok := u.PortalAvatars[-chatID]; !AppConfig.Sync.ManualPortals && ok && a != "" {
 		return a
 	}
 	return ""
@@ -280,7 +280,7 @@ func (u *User) GetPortalBadgedAvatar(chatID int64) string {
 	if ba, ok := u.PortalBadgedAvatars[chatID]; ok && ba != "" {
 		return ba
 	}
-	if ba, ok := u.PortalBadgedAvatars[-chatID]; ok && ba != "" {
+	if ba, ok := u.PortalBadgedAvatars[-chatID]; !AppConfig.Sync.ManualPortals && ok && ba != "" {
 		return ba
 	}
 	return ""
@@ -295,7 +295,7 @@ func (u *User) GetPortalTopic(chatID int64) string {
 	if tp, ok := u.PortalTopics[chatID]; ok && tp != "" {
 		return tp
 	}
-	if tp, ok := u.PortalTopics[-chatID]; ok && tp != "" {
+	if tp, ok := u.PortalTopics[-chatID]; !AppConfig.Sync.ManualPortals && ok && tp != "" {
 		return tp
 	}
 	return ""
@@ -310,7 +310,7 @@ func (u *User) GetPortalChatType(chatID int64) string {
 	if ct, ok := u.PortalChatTypes[chatID]; ok && ct != "" {
 		return ct
 	}
-	if ct, ok := u.PortalChatTypes[-chatID]; ok && ct != "" {
+	if ct, ok := u.PortalChatTypes[-chatID]; !AppConfig.Sync.ManualPortals && ok && ct != "" {
 		return ct
 	}
 	return ""
@@ -664,10 +664,15 @@ func (u *User) StopClient() {
 
 func (u *User) Logout(ctx context.Context) {
 	u.StopClient()
+	clearUserPendingSearch(u)
+	pendingSearchRoom.Delete(string(u.MXID))
 	u.mu.Lock()
 	u.Token = ""
 	u.MaxViewerID = 0
 	u.IsAuthed = false
+	u.privateContacts.Clear()
+	u.serviceContacts.Clear()
+	u.ChatToUserID.Clear()
 	_ = u.saveToDBLocked()
 	u.mu.Unlock()
 	log.Printf("[User %s] Logged out successfully.", u.MXID)

@@ -115,7 +115,7 @@ func handlePortalCommands(c *commandContext) bool {
 					u.mu.Unlock()
 					u.SavePortal(cID)
 				}
-				title := getContactTitle(cID)
+				title := getContactTitleForUser(u, cID)
 				cleanSinglePortalRoom(ctx, evt.RoomID, cID, true)
 				sendEncryptedNotice(ctx, evt.RoomID, fmt.Sprintf("Комната <b>«%s»</b> скрыта из Matrix (переписка в MAX сохранена).", title))
 				return true
@@ -137,7 +137,7 @@ func handlePortalCommands(c *commandContext) bool {
 				u.mu.Unlock()
 				u.SavePortal(cID)
 			}
-			title := getContactTitle(cID)
+			title := getContactTitleForUser(u, cID)
 			if rID != "" {
 				cleanSinglePortalRoom(ctx, rID, cID, true)
 			}
@@ -154,7 +154,7 @@ func handlePortalCommands(c *commandContext) bool {
 					sendEncryptedNotice(ctx, evt.RoomID, "Нельзя выйти из личного диалога.<br/>• Чтобы скрыть комнату в Matrix (сохранив переписку в MAX), используйте: <code>скрыть</code>.<br/>• Чтобы удалить диалог и всю переписку в самом MAX, используйте: <code>удалить</code>.")
 					return true
 				}
-				title := getContactTitle(cID)
+				title := getContactTitleForUser(u, cID)
 				go func(rID id.RoomID, targetCID int64) {
 					if client != nil && client.IsConnected() {
 						_ = client.LeaveChat(context.Background(), targetCID)
@@ -173,7 +173,7 @@ func handlePortalCommands(c *commandContext) bool {
 			return true
 		}
 		for _, cID := range targets {
-			title := getContactTitle(cID)
+			title := getContactTitleForUser(u, cID)
 			if cID > 0 {
 				sendEncryptedNotice(ctx, evt.RoomID, fmt.Sprintf("Нельзя выйти из личного диалога <b>«%s»</b>.<br/>• Чтобы скрыть комнату в Matrix (сохранив переписку в MAX), используйте: <code>скрыть %s</code>.<br/>• Чтобы удалить диалог и переписку в самом MAX, используйте: <code>удалить %s</code>.", title, arg, arg))
 				continue
@@ -631,7 +631,10 @@ func handlePortalCommands(c *commandContext) bool {
 				u.mu.RUnlock()
 			}
 
-			if title == "" {
+			if AppConfig.Sync.IsolateContacts {
+				avatar = u.privatePortalAvatar(cID)
+				title = getContactTitleForUser(u, cID)
+			} else if title == "" {
 				title = getContactTitleForUser(u, cID)
 			}
 			if title == "" {
@@ -935,7 +938,7 @@ func handleDialogCommand(ctx context.Context, u *User, roomID id.RoomID, arg str
 	// Prepare ghost profile before creating the portal room.
 	prepareGhostProfile(ctx, ghostIntent, targetContactID)
 
-	realName, avatarURL := resolveContactProfile(ctx, targetContactID)
+	realName, avatarURL := resolveContactProfileForUser(ctx, u, targetContactID)
 	if realName == "" {
 		realName = fmt.Sprintf("Пользователь %d", targetContactID)
 	}

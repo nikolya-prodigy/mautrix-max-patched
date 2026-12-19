@@ -333,7 +333,7 @@ func handleGhostDirectInvite(ctx context.Context, u *User, targetContactID int64
 	// Prepare ghost profile before joining the room.
 	prepareGhostProfile(ctx, ghostIntent, targetContactID)
 
-	realName, avatarURL := resolveContactProfile(ctx, targetContactID)
+	realName, avatarURL := resolveContactProfileForUser(ctx, u, targetContactID)
 	if realName == "" {
 		realName = fmt.Sprintf("Пользователь %d", targetContactID)
 	}

@@ -239,7 +239,7 @@ func processIncomingMAXFile(ctx context.Context, rID id.RoomID, fID int64, mID i
 	var client *maxgo.Client
 	if u := findUserByRoomID(rID); u != nil && u.MaxClient != nil && u.MaxClient.IsConnected() {
 		client = u.MaxClient
-	} else {
+	} else if !AppConfig.Sync.IsolateContacts {
 		client = getAnyOnlineClient()
 	}
 

@@ -110,6 +110,9 @@ func cacheResolvedContact(uid int64, name, avatarURL string) {
 }
 
 func lookupCachedOrDBContact(uid int64) (string, string) {
+	if AppConfig.Sync.IsolateContacts {
+		return "", ""
+	}
 	if uid <= 0 {
 		return "", ""
 	}
@@ -158,6 +161,9 @@ func storeContactMapFields(cMap map[string]interface{}) (int64, contactResolvedI
 }
 
 func selectContactClient(u *User) *maxgo.Client {
+	if AppConfig.Sync.IsolateContacts && (u == nil || u.MaxClient == nil || !u.MaxClient.IsConnected()) {
+		return nil
+	}
 	if u != nil && u.MaxClient != nil && u.MaxClient.IsConnected() {
 		return u.MaxClient
 	}
@@ -171,6 +177,10 @@ func resolveContactProfile(ctx context.Context, targetID int64) (string, string)
 
 // resolveContactProfileForUser resolves a contact profile via memory -> DB -> negative cache -> singleflight Opcode 32.
 func resolveContactProfileForUser(ctx context.Context, u *User, targetID int64) (string, string) {
+	if AppConfig.Sync.IsolateContacts {
+		info := u.resolvePrivateContacts(ctx, []int64{targetID})[targetID]
+		return info.name, info.avatarURL
+	}
 	if targetID <= 0 {
 		return "", ""
 	}
@@ -255,6 +265,9 @@ func resolveContactProfileForUser(ctx context.Context, u *User, targetID int64) 
 
 // resolveContactsBatchForUser resolves contact profiles in batches of 50 (one RTT per chunk).
 func resolveContactsBatchForUser(ctx context.Context, u *User, ids []int64) map[int64]contactResolvedInfo {
+	if AppConfig.Sync.IsolateContacts {
+		return u.resolvePrivateContacts(ctx, ids)
+	}
 	result := make(map[int64]contactResolvedInfo, len(ids))
 	if len(ids) == 0 {
 		return result
@@ -364,6 +377,17 @@ func prepareGhostProfile(ctx context.Context, ghost *appservice.IntentAPI, targe
 
 	if err := ghost.EnsureRegistered(pCtx); err != nil {
 		log.Printf("[Ghost Profile] EnsureRegistered failed for %s: %v", ghost.UserID, err)
+	}
+
+	// Shared profiles must not inherit a receiver's address book.
+	if AppConfig.Sync.IsolateContacts {
+		label := fmt.Sprintf("MAX %d", targetID)
+		if current, ok := ghostDisplayNames.Load(targetID); !ok || current != label {
+			if err := ghost.SetDisplayName(pCtx, label); err == nil {
+				ghostDisplayNames.Store(targetID, label)
+			}
+		}
+		return
 	}
 
 	// Regular user contact (targetID > 0).
@@ -503,11 +527,11 @@ func getChannelGhostIntent(ctx context.Context, chatID int64, title, avatarURL s
 		log.Printf("[Channel Ghost] EnsureRegistered for %s failed: %v", ghostMXID, err)
 	}
 
-	if title != "" {
+	if title != "" && !AppConfig.Sync.IsolateContacts {
 		ghostDisplayNames.Store(chatID, title)
 		_ = intent.SetDisplayName(ctx, title)
 	}
-	if avatarURL != "" {
+	if avatarURL != "" && !AppConfig.Sync.IsolateContacts {
 		ghostAvatars.Store(chatID, avatarURL)
 	}
 
@@ -578,6 +602,9 @@ func getGhostIntent(ctx context.Context, chatID int64) *appservice.IntentAPI {
 
 // syncGhostProfile updates a ghost's display name and unbadged avatar.
 func syncGhostProfile(ctx context.Context, ghost *appservice.IntentAPI, targetID int64, displayName, avatarURL string) {
+	if AppConfig.Sync.IsolateContacts {
+		return
+	}
 	if ghost == nil {
 		return
 	}

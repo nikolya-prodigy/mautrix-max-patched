@@ -89,7 +89,9 @@ func handleAdminCommands(c *commandContext) bool {
 					rawAvatarURL = ""
 				}
 				var partnerID int64
-				if rawAvatarURL == "" && targetUser != nil {
+				if AppConfig.Sync.IsolateContacts {
+					rawAvatarURL = targetUser.privatePortalAvatar(cid)
+				} else if rawAvatarURL == "" && targetUser != nil {
 					rawAvatarURL = targetUser.GetPortalAvatar(cid)
 					if rawAvatarURL == "" && cid < 0 {
 						rawAvatarURL = targetUser.GetPortalAvatar(-cid)
@@ -105,7 +107,7 @@ func handleAdminCommands(c *commandContext) bool {
 						}
 					}
 				}
-				if rawAvatarURL == "" {
+				if rawAvatarURL == "" && !AppConfig.Sync.IsolateContacts {
 					if mappedUID, ok := chatToUserID.Load(cid); ok {
 						partnerID = mappedUID.(int64)
 					}
@@ -178,6 +180,7 @@ func handleAdminCommands(c *commandContext) bool {
 <b>Синхронизация чатов:</b><br/>
 • <code>manual_portals</code> (только через YAML): %s<br/>
 • <code>auto_create_dms_on_message</code> (только через YAML): %s<br/>
+• <code>isolate_contacts</code> (только через YAML): %s<br/>
 • <code>track_ghost_usage</code> (только через YAML): %s<br/>
 • <code>lazy_ghosts</code> (фактически): %s<br/>
 • <code>авто_создавать_лс</code>: %s<br/>
@@ -201,6 +204,7 @@ func handleAdminCommands(c *commandContext) bool {
 				cfg.Bridge.MaxVideoDuration,
 				formatBool(cfg.Sync.ManualPortals),
 				formatBool(cfg.Sync.AutoCreateDMsOnMessage),
+				formatBool(cfg.Sync.IsolateContacts),
 				formatBool(cfg.Sync.TrackGhostUsage),
 				formatBool(cfg.Sync.useLazyGhosts()),
 				formatBool(cfg.Sync.CreateDMs),
