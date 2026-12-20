@@ -14,6 +14,12 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type serverError struct {
+	code, message string
+}
+
+func (e *serverError) Error() string { return "server error: " + e.message }
+
 // Default connection and client metadata values for the MAX web protocol.
 const (
 	DefaultWSURL      = "wss://api.oneme.ru/websocket"
@@ -670,7 +676,8 @@ func (c *Client) sendRawPacketWithResponse(ctx context.Context, expectedConn *we
 				if msg == "" {
 					msg, _ = m["error"].(string)
 				}
-				return nil, fmt.Errorf("server error: %s", msg)
+				code, _ := m["error"].(string)
+				return nil, &serverError{code: code, message: msg}
 			}
 			return nil, fmt.Errorf("server returned error (Cmd=3)")
 		}
@@ -820,7 +827,10 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, closedCh ch
 			// Buffer file/video readiness pushes (Opcode 136) so WaitForFileReady handles early arrivals.
 			if pkt.Opcode == 136 {
 				if payloadMap, ok := pkt.Payload.(map[string]interface{}); ok {
-					fID := parseExtInt64(payloadMap["fileId"])
+					fID := parseExtInt64(payloadMap["audioId"])
+					if fID == 0 {
+						fID = parseExtInt64(payloadMap["fileId"])
+					}
 					if fID == 0 {
 						fID = parseExtInt64(payloadMap["videoId"])
 					}

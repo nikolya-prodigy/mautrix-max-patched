@@ -578,7 +578,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 			isFile = true
 			fileName = msgContent.Body
 			mxcURL = msgContent.URL
-			if mxcURL == "" && msgContent.File != nil {
+			if msgContent.File != nil && msgContent.File.URL != "" {
 				mxcURL = msgContent.File.URL
 				encFile = &msgContent.File.EncryptedFile
 			}
@@ -594,7 +594,9 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		if fileMap, ok := evt.Content.Raw["file"].(map[string]interface{}); ok && fileMap != nil {
 			if urlStr, ok := fileMap["url"].(string); ok && urlStr != "" {
 				mxcURL = id.ContentURIString(urlStr)
-				isImage = true
+				msgType, _ := evt.Content.Raw["msgtype"].(string)
+				isFile = msgType == "m.audio" || msgType == "m.file" || msgType == "m.video"
+				isImage = !isFile
 				if fileBytes, err := json.Marshal(fileMap); err == nil {
 					var ef attachment.EncryptedFile
 					if err := json.Unmarshal(fileBytes, &ef); err == nil {

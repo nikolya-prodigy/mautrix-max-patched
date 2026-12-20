@@ -319,6 +319,7 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 	roomID := evt.RoomID
 	evtID := evt.ID
 	replyTargetEventID := extractMatrixReplyTarget(evt)
+	voiceWave := matrixVoiceWave(evt)
 
 	go func(targetUser *User, rID id.RoomID, chatID int64, mediaURI id.ContentURIString, fName string, enc *attachment.EncryptedFile, eventID id.EventID, replyEventID id.EventID) {
 		var replyToMaxMsgID int64
@@ -358,8 +359,14 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 				fileBytes = decryptedBytes
 				log.Printf("[Matrix -> MAX File Decrypt] Decrypted E2EE file attachment successfully (%d bytes)", len(fileBytes))
 			} else {
-				log.Printf("[Matrix -> MAX File WARN] Encrypted file decrypt failed: %v", err)
+				log.Printf("[Matrix -> MAX File ERROR] Encrypted file decrypt failed")
+				sendEncryptedNotice(ctx, rID, "Не удалось расшифровать вложение. Файл не отправлен в MAX.")
+				return
 			}
+		}
+		if voiceWave != nil {
+			sendMatrixVoice(ctx, client, rID, eventID, chatID, replyToMaxMsgID, fileBytes, voiceWave)
+			return
 		}
 		fileID, fileToken, err := client.UploadFile(ctx, fileBytes, fName)
 		if err != nil {

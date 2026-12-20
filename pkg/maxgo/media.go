@@ -132,7 +132,7 @@ func (c *Client) WaitForFileReady(ctx context.Context, fileID int64, timeout tim
 	}
 }
 
-// SendFileMessage sends a file, audio, or video attachment.
+// SendFileMessage sends a document or video attachment.
 func (c *Client) SendFileMessage(chatID int64, fileID int64, fileToken string, fileName string) (int64, error) {
 	return c.SendFileMessageWithReply(chatID, fileID, fileToken, fileName, 0)
 }
@@ -172,8 +172,6 @@ func (c *Client) SendFileMessageWithReplyCID(chatID int64, cid int64, fileID int
 	switch ext {
 	case ".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp":
 		attachType = "VIDEO"
-	case ".ogg", ".opus", ".m4a", ".mp3", ".wav", ".aac":
-		attachType = "AUDIO"
 	}
 
 	attach := map[string]interface{}{
@@ -183,14 +181,6 @@ func (c *Client) SendFileMessageWithReplyCID(chatID int64, cid int64, fileID int
 	if attachType == "VIDEO" {
 		if fileID != 0 {
 			attach["videoId"] = NewMaxID(fileID)
-		}
-		if fileToken != "" {
-			attach["token"] = fileToken
-		}
-	} else if attachType == "AUDIO" {
-		if fileID != 0 {
-			attach["audioId"] = NewMaxID(fileID)
-			attach["fileId"] = NewMaxID(fileID)
 		}
 		if fileToken != "" {
 			attach["token"] = fileToken
@@ -459,11 +449,10 @@ func (c *Client) RequestVideoDownloadURL(ctx context.Context, videoID int64, cha
 	return "", fmt.Errorf("video download URL missing in Opcode 83 response")
 }
 
-func (c *Client) requestUploadItem(ctx context.Context, opcode int16, idField string, label string) (int64, string, string, error) {
+func (c *Client) requestUploadItem(ctx context.Context, opcode int16, idField string, label string, payload map[string]interface{}) (int64, string, string, error) {
 	reqCtx, cancel := ensureTimeoutCtx(ctx, 10*time.Second)
 	defer cancel()
 
-	payload := map[string]interface{}{"count": 1}
 	pkt, err := c.SendPacketExclusive(reqCtx, 0, opcode, payload)
 	if err != nil {
 		return 0, "", "", fmt.Errorf("failed to request %s upload URL (Opcode %d): %w", label, opcode, err)
@@ -488,12 +477,12 @@ func (c *Client) requestUploadItem(ctx context.Context, opcode int16, idField st
 
 // RequestVideoUploadURL requests upload credentials for a video file (Opcode 82).
 func (c *Client) RequestVideoUploadURL(ctx context.Context) (int64, string, string, error) {
-	return c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "video")
+	return c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "video", map[string]interface{}{"count": 1})
 }
 
 // RequestFileUploadURL requests upload credentials for a regular file or audio attachment (Opcode 87).
 func (c *Client) RequestFileUploadURL(ctx context.Context) (int64, string, string, error) {
-	return c.requestUploadItem(ctx, OpcodeGetFileUploadURL, "fileId", "file")
+	return c.requestUploadItem(ctx, OpcodeGetFileUploadURL, "fileId", "file", map[string]interface{}{"count": 1})
 }
 
 // UploadFile uploads a video, audio, or document file and returns its file ID and token.
