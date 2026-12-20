@@ -17,13 +17,14 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy source tree
-COPY cmd ./cmd
-COPY internal ./internal
-COPY pkg ./pkg
-
-RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /build/mautrix-max-bin ./cmd/mautrix-max \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /build/max-cleanup ./cmd/max-cleanup
+# BuildKit mounts only source directories. Keep source and compiler cache
+# out of the committed build layers.
+RUN --mount=type=bind,source=cmd,target=/build/cmd \
+    --mount=type=bind,source=internal,target=/build/internal \
+    --mount=type=bind,source=pkg,target=/build/pkg \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/mautrix-max ./cmd/mautrix-max \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/max-cleanup ./cmd/max-cleanup
 
 # --- Stage 2: Runtime Container ---
 FROM debian:bookworm-slim
@@ -42,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN groupadd --gid 1000 mautrix \
     && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin mautrix \
     && mkdir -p /app /data \
-    && chown -R mautrix:mautrix /app /data
+    && chown mautrix:mautrix /data
 
 ENV LANG=ru_RU.UTF-8
 ENV LANGUAGE=ru_RU:ru
@@ -50,9 +51,7 @@ ENV LC_ALL=ru_RU.UTF-8
 
 WORKDIR /app
 
-COPY --from=builder --chown=mautrix:mautrix /build/mautrix-max-bin /app/mautrix-max
-
-COPY --from=builder --chown=mautrix:mautrix /build/max-cleanup /app/max-cleanup
+COPY --from=builder /out/ /app/
 
 USER mautrix
 
