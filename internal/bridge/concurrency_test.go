@@ -341,6 +341,12 @@ func TestToDeviceKeyNotifyBroadcast(t *testing.T) {
 
 func TestContactResolveNegativeCacheAndSingleflight(t *testing.T) {
 	resetContactTestCaches(t)
+	// This cache test has no Matrix appservice. Avoid launching a profile
+	// update that outlives the test and reads the next test's globals.
+	oldLazy := AppConfig.Sync.LazyGhosts
+	AppConfig.Sync.LazyGhosts = true
+	t.Cleanup(func() { AppConfig.Sync.LazyGhosts = oldLazy })
+
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 
 	var contactRPCs atomic.Int32
