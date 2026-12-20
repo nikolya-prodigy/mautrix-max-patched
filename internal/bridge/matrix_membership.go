@@ -148,6 +148,23 @@ func handleMatrixMembership(ctx context.Context, evt *event.Event) bool {
 			}
 		}
 		if mem := evt.Content.AsMember(); mem != nil {
+			if AppConfig.Sync.ManualPortals {
+				switch mem.Membership {
+				case event.MembershipLeave, event.MembershipBan:
+					// The state key is the affected member. The sender may be
+					// someone else removing a guest from their own portal.
+					handleManualLeave(ctx, evt.RoomID, id.UserID(stateKey))
+					return true
+				case event.MembershipInvite:
+					// Inviting a ghost into a linked group must not add
+					// someone to the real MAX group.
+					if parseGhostTargetID(id.UserID(stateKey)) > 0 {
+						if u := globalUserManager.GetUserByMXID(evt.Sender, false); u == nil || u.GetChatIDByRoomID(evt.RoomID) != 0 {
+							return true
+						}
+					}
+				}
+			}
 			if mem.Membership == event.MembershipInvite {
 				targetMaxUID := parseGhostTargetID(id.UserID(stateKey))
 				if targetMaxUID > 0 {
@@ -389,4 +406,51 @@ func handleGhostDirectInvite(ctx context.Context, u *User, targetContactID int64
 	}
 
 	// Do not join the bridge bot here so the room remains a clean 1-on-1 DM between the user and the ghost.
+}
+
+// In manual mode membership changes only affect the local binding. Leaving
+// or deleting the MAX conversation requires a separate explicit command.
+func handleManualLeave(ctx context.Context, room id.RoomID, member id.UserID) {
+	if room == "" || member == "" || member == as.BotMXID() || globalUserManager == nil {
+		return
+	}
+	u := globalUserManager.GetUserByMXID(member, false)
+	if u == nil {
+		return
+	}
+	cid := u.GetChatIDByRoomID(room)
+	if cid == 0 {
+		u.mu.Lock()
+		changed := false
+		if u.ControlRoomID == room {
+			u.ControlRoomID = ""
+			changed = true
+		}
+		if u.SpaceRoomID == room {
+			u.SpaceRoomID = ""
+			changed = true
+		}
+		u.mu.Unlock()
+		if changed {
+			_ = u.SaveToDB()
+		}
+		return
+	}
+	unlock := lockPortalCreation(member, cid)
+	defer unlock()
+	u.mu.Lock()
+	if u.PortalRooms[cid] != room {
+		u.mu.Unlock()
+		return
+	}
+	u.PortalIgnored[cid] = true
+	u.PortalRooms[cid] = ""
+	delete(u.PortalLastEvent, cid)
+	u.mu.Unlock()
+	u.SavePortal(cid)
+	DeleteRoomChatIDMapping(room)
+	clearRoomMsgMappings(room)
+	if _, err := as.BotIntent().LeaveRoom(ctx, room); err != nil {
+		log.Printf("[Manual portals] Could not leave disconnected Matrix room %s: %v", room, err)
+	}
 }

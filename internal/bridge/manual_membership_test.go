@@ -1,0 +1,59 @@
+package bridge
+
+import (
+	"context"
+	"testing"
+
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+func TestManualLeaveIsLocalAndReceiverScoped(t *testing.T) {
+	setupSyncPolicyTest(t, SyncConfig{ManualPortals: true, AutoCreateDMsOnMessage: true})
+	db := initTestDB(t)
+	old := globalUserManager
+	t.Cleanup(func() { globalUserManager = old })
+	um := NewUserManager(db)
+	alice := um.GetUserByMXID("@alice:example.test", true)
+	bob := um.GetUserByMXID("@bob:example.test", true)
+	const group id.RoomID = "!group:example.test"
+	const dm id.RoomID = "!dm:example.test"
+	const other id.RoomID = "!other:example.test"
+	t.Cleanup(func() {
+		for _, room := range []id.RoomID{group, dm, other} {
+			DeleteRoomChatIDMapping(room)
+		}
+	})
+	alice.PortalRooms[-123] = group
+	alice.PortalRooms[123] = dm
+	alice.SavePortal(-123)
+	alice.SavePortal(123)
+	bob.PortalRooms[-123] = other
+	bob.SavePortal(-123)
+	leave := func(room id.RoomID, actor, target id.UserID) {
+		key := string(target)
+		evt := &event.Event{Type: event.StateMember, RoomID: room, Sender: actor, StateKey: &key, Content: event.Content{Parsed: &event.MemberEventContent{Membership: event.MembershipLeave}}}
+		if !handleMatrixMembership(context.Background(), evt) {
+			t.Fatal("unhandled membership")
+		}
+	}
+	leave(group, alice.MXID, bob.MXID)
+	leave(group, alice.MXID, getGhostMXID(999))
+	if alice.GetPortalRoom(-123) != group || bob.GetPortalRoom(-123) != other {
+		t.Fatal("another member leaving detached a portal")
+	}
+	leave(group, alice.MXID, alice.MXID)
+	if alice.GetPortalRoom(123) != dm {
+		t.Fatal("unrelated DM detached")
+	}
+	leave(dm, alice.MXID, alice.MXID)
+	reloaded := NewUser(&DBUser{MXID: alice.MXID}, db)
+	for _, cid := range []int64{-123, 123} {
+		if !reloaded.PortalIgnored[cid] || reloaded.PortalRooms[cid] != "" {
+			t.Fatalf("missing hidden portal %d after restart", cid)
+		}
+	}
+	if bob.GetPortalRoom(-123) != other {
+		t.Fatal("other receiver affected")
+	}
+}

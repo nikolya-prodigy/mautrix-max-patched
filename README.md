@@ -268,7 +268,7 @@ Manual mode keeps chat metadata for the list and skips messages, reactions and h
 - `создать работа` — bridge by partial title match
 - `скрыть 1` — disconnect the Matrix room and keep the conversation in MAX
 
-Live messages and backfilled history in linked rooms can register a Matrix account for each sender. There is no sender cap. Existing accounts are retained. With `lazy_ghosts`, some reactions and receipts may be missing until their senders become active again after a restart.
+Live messages and backfilled history in linked rooms can register a Matrix account for each sender. Use `sync.group_sender_limit` to cap group sender registrations. Leaving a Matrix portal in manual mode hides it locally. To leave a group in MAX use `выйти`. Inviting or kicking ghosts via Matrix does not change MAX group membership in manual mode. Existing accounts are retained. With `lazy_ghosts`, some reactions and receipts may be missing until their senders become active again after a restart.
 
 To open incoming DMs automatically while keeping groups and channels manual, use these settings.
 
