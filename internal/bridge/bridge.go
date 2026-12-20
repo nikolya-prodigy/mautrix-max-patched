@@ -242,6 +242,7 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 	}
 	cryptoHelper = b.CryptoHelper
 	b.BotClient.Crypto = b.CryptoHelper
+	readyEncryptedRooms.Clear()
 
 	zlog := logging.Setup(b.Config.Logging.Level, b.Config.Logging.Format)
 	b.Logger = zlog
@@ -266,8 +267,12 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 
 	AutoTrustDevices(b.Ctx)
 	_ = GenerateAndUploadCrossSigningKeys(b.Ctx)
-	_ = b.CryptoHelper.Machine().ShareKeys(b.Ctx, 0)
-	log.Printf("[E2EE Keys Shared & Trusted] Device keys & OTKs successfully uploaded to Synapse!")
+	if err := b.CryptoHelper.Machine().ShareKeys(b.Ctx, -1); err != nil {
+		if b.Config.Bridge.Encryption.Require {
+			return fmt.Errorf("publish bot device keys: %w", err)
+		}
+		log.Printf("[E2EE] Failed to publish bot device keys: %v", err)
+	}
 	initVerificationHelper(b.Ctx)
 
 	startMatrixEventProcessors(b.Ctx)

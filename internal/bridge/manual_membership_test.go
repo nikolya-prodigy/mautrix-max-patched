@@ -57,3 +57,36 @@ func TestManualLeaveIsLocalAndReceiverScoped(t *testing.T) {
 		t.Fatal("other receiver affected")
 	}
 }
+
+func TestPortalCreatorLevel(t *testing.T) {
+	const bot, owner = "@maxbot:example.test", "@alice:example.test"
+	for _, version := range []id.RoomVersion{"", "11", "12"} {
+		users := initialPortalUsers(version, bot, owner, 50)
+		_, explicit := users[bot]
+		if users[owner] != 50 || explicit != (version != "12") || (explicit && users[bot] != 100) {
+			t.Fatalf("v%s: %+v", version, users)
+		}
+	}
+}
+
+func TestRequireUniqueOwner(t *testing.T) {
+	db := initTestDB(t)
+	ctx := context.Background()
+	const room = "!control:example.test"
+	const alice = "@alice:example.test"
+	if _, err := db.uniqueRoomOwner(ctx, room); err == nil {
+		t.Fatal("unbound room accepted")
+	}
+	if err := db.SaveUser(&DBUser{MXID: alice, ControlRoomID: room}); err != nil {
+		t.Fatal(err)
+	}
+	if owner, err := db.uniqueRoomOwner(ctx, room); err != nil || owner != alice {
+		t.Fatalf("owner %s: %v", owner, err)
+	}
+	if err := db.SavePortal(&DBPortal{ChatID: 42, ReceiverMXID: "@bob:example.test", RoomID: room}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.uniqueRoomOwner(ctx, room); err == nil {
+		t.Fatal("conflicting portal accepted")
+	}
+}

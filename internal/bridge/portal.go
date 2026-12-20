@@ -740,10 +740,12 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 	userPL := 50
 	eventsDefault := 0
 	eventsMap := make(map[string]int)
-	usersMap := map[id.UserID]int{
-		as.BotMXID(): 100,
-		userMXID:     userPL,
+	// Synapse rejects explicit power levels for the creator in v12 rooms.
+	// Earlier rooms need an explicit bot entry when overriding the users map.
+	if caps, err := as.BotClient().Capabilities(ctx); err == nil && caps != nil && caps.RoomVersions != nil {
+		req.RoomVersion = id.RoomVersion(caps.RoomVersions.Default)
 	}
+	usersMap := initialPortalUsers(req.RoomVersion, as.BotMXID(), userMXID, userPL)
 	// Restrict WebRTC/MatrixRTC call events to PL 100 so clients hide call buttons in bridged rooms.
 	eventsMap["m.call.invite"] = 100
 	eventsMap["m.call.candidates"] = 100
@@ -968,10 +970,6 @@ func ensureChannelPowerLevels(ctx context.Context, as *appservice.AppService, ro
 		pl.Users[chanGhostMXID] = 100
 		needsUpdate = true
 	}
-	if pl.Users[as.BotMXID()] != 100 {
-		pl.Users[as.BotMXID()] = 100
-		needsUpdate = true
-	}
 	if pl.Events == nil {
 		pl.Events = make(map[string]int)
 	}
@@ -998,6 +996,11 @@ func disableCallsInRoom(ctx context.Context, roomID id.RoomID, userMXID id.UserI
 	if roomID == "" || as == nil {
 		return
 	}
+	// Manual portals use bot-owned rooms. Never impersonate the owner
+	// or change permissions in a user-created DM.
+	if AppConfig.Sync.ManualPortals {
+		userMXID = ""
+	}
 	var pl event.PowerLevelsEventContent
 	intent := as.BotIntent()
 	if userMXID != "" {
@@ -1010,17 +1013,14 @@ func disableCallsInRoom(ctx context.Context, roomID id.RoomID, userMXID id.UserI
 			return
 		}
 	}
+	if AppConfig.Sync.ManualPortals && pl.GetUserLevel(as.BotMXID()) < 100 {
+		return
+	}
 	modified := false
 	if pl.Users == nil {
 		pl.Users = make(map[id.UserID]int)
 	}
 	botMXID := as.BotMXID()
-	if pl.Users[botMXID] > 0 || userMXID == "" {
-		if pl.Users[botMXID] < 100 {
-			pl.Users[botMXID] = 100
-			modified = true
-		}
-	}
 	// Cap human members at PL 50 (moderator) so they can pin messages and edit room metadata,
 	// while call events stay restricted to PL 100 (hiding audio/video call buttons in Element/Element X).
 	for uID, level := range pl.Users {
@@ -1058,7 +1058,7 @@ func disableCallsInRoom(ctx context.Context, roomID id.RoomID, userMXID id.UserI
 		if errSend != nil || userMXID == "" {
 			_, errSend = as.BotIntent().SendStateEvent(ctx, roomID, event.StatePowerLevels, "", &pl)
 		}
-		if errSend != nil && strings.Contains(errSend.Error(), "permission to remove ops level equal to your own") {
+		if !AppConfig.Sync.ManualPortals && errSend != nil && strings.Contains(errSend.Error(), "permission to remove ops level equal to your own") {
 			// Matrix forbids a PL 100 user from demoting another PL 100 user; self-demote via AppService intent.
 			for uID, level := range pl.Users {
 				if uID != botMXID && level <= 50 {
@@ -1459,4 +1459,12 @@ func SyncAllPortalsBadgedAvatars(ctx context.Context) {
 		}
 		checkAndUpdatePortalAvatar(ctx, as, targetUser, p.ChatID, partnerID, p.Title, id.RoomID(p.RoomID))
 	}
+}
+
+func initialPortalUsers(version id.RoomVersion, bot, owner id.UserID, ownerLevel int) map[id.UserID]int {
+	users := map[id.UserID]int{owner: ownerLevel}
+	if version == "" || !version.PrivilegedRoomCreators() {
+		users[bot] = 100
+	}
+	return users
 }

@@ -75,6 +75,30 @@ func hasRelayedMarker(evt *event.Event) bool {
 }
 
 func startMatrixEventProcessors(ctx context.Context) {
+	// An appservice does not run /sync. Feed the SDK device changes and
+	// one-time key counts delivered by Synapse (MSC3202).
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case changes, ok := <-as.DeviceLists:
+				if !ok {
+					return
+				}
+				if changes != nil {
+					cryptoHelper.Machine().HandleDeviceLists(ctx, changes, "")
+				}
+			case counts, ok := <-as.OTKCounts:
+				if !ok {
+					return
+				}
+				if counts != nil {
+					cryptoHelper.Machine().HandleOTKCounts(ctx, counts)
+				}
+			}
+		}
+	}()
 	// Process to-device events (Megolm room keys, Olm-encrypted events).
 	go func() {
 		log.Printf("[AS Processor] Listening on as.ToDeviceEvents channel...")
@@ -125,14 +149,19 @@ func startMatrixEventProcessors(ctx context.Context) {
 				if parseErr != nil {
 					log.Printf("[ToDevice ParseRaw Error] Type=%s Sender=%s: %v", evt.Type.Type, evt.Sender, parseErr)
 				}
-				cryptoHelper.Machine().HandleToDeviceEvent(ctx, evt)
-
-				if botClient != nil && botClient.Syncer != nil && (evt.ToUserID == "" || evt.ToUserID == botClient.UserID) {
+				// CryptoHelper.Init registers the Olm machine on the extensible
+				// syncer. Dispatch exactly once and only for this bot device.
+				if botClient == nil || (evt.ToUserID != "" && evt.ToUserID != botClient.UserID) || (evt.ToDeviceID != "" && evt.ToDeviceID != "*" && evt.ToDeviceID != botClient.DeviceID) {
+					continue
+				}
+				if _, ok := botClient.Syncer.(mautrix.ExtensibleSyncer); ok {
 					evtCopy := *evt
 					evtCopy.Content.Parsed = nil
 					_ = botClient.Syncer.ProcessResponse(ctx, &mautrix.RespSync{
 						ToDevice: mautrix.SyncEventsList{Events: []*event.Event{&evtCopy}},
 					}, "")
+				} else {
+					cryptoHelper.Machine().HandleToDeviceEvent(ctx, evt)
 				}
 
 				// Wake goroutines waiting for session keys via to-device events.
@@ -265,7 +294,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		if err == nil && portal != nil {
 			targetChatID = portal.ChatID
 			hasChat = true
-		} else {
+		} else if !AppConfig.Bridge.Encryption.Require {
 			// Check whether the room is a 1-on-1 DM between the user and the bridge bot.
 			members, errMem := as.BotIntent().JoinedMembers(ctx, evt.RoomID)
 			isDirectChat := false
@@ -474,6 +503,17 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 			}
 		}
 		return
+	}
+
+	if AppConfig.Bridge.Encryption.Require {
+		// Never interpret arbitrary event bodies as login codes or commands.
+		if evt.Type.Type != event.EventMessage.Type && evt.Type.Type != event.EventSticker.Type {
+			return
+		}
+		owner, err := requiredRoomRecipient(ctx, evt.RoomID)
+		if err != nil || owner != evt.Sender {
+			return
+		}
 	}
 
 	// Also handle plain-text m.room.message events (unencrypted rooms)
