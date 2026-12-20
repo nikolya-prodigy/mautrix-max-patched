@@ -75,6 +75,15 @@ func TestGenerateRegistrationCreatesValidTokensAndYAML(t *testing.T) {
 		t.Fatalf("GenerateRegistration failed: %v", err)
 	}
 
+	for _, path := range []string{cfgPath, regPath} {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm()&0077 != 0 {
+			t.Errorf("%s exposes tokens: %v", path, st.Mode())
+		}
+	}
 	regBytes, err := os.ReadFile(regPath)
 	if err != nil {
 		t.Fatalf("failed to read registration.yaml: %v", err)

@@ -492,9 +492,6 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 		if ctrlRoom != "" {
 			sendEncryptedNotice(ctxTask, ctrlRoom, "Ошибка: страница авторизации не загрузилась корректно (кнопка входа не найдена). Попробуйте позже.")
 		}
-		var htmlContent string
-		_ = chromedp.Run(ctx, chromedp.OuterHTML("html", &htmlContent))
-		_ = os.WriteFile("/tmp/cdp_failed.html", []byte(htmlContent), 0644)
 		sess.takeScreenshotAndSend(ctx, ctrlRoom, "/tmp/cdp_step2_failed.png", "Ошибка: форма не загружена")
 		return
 	}

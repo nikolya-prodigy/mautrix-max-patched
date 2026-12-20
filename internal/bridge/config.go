@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -341,13 +342,8 @@ func SaveConfig(path string) error {
 		return fmt.Errorf("failed to marshal config to yaml: %w", err)
 	}
 
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write tmp config: %w", err)
-	}
-
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("failed to replace config file: %w", err)
+	if err := writePrivateYAML(path, data); err != nil {
+		return fmt.Errorf("save config: %w", err)
 	}
 
 	log.Printf("[Config] Successfully saved updated configuration to %s", path)
@@ -479,4 +475,23 @@ func loadContactsFromDB() {
 		}
 	}
 	log.Printf("[Contacts] Loaded %d contacts (%d with display names) from DB", len(contacts), loadedNames)
+}
+
+// Both generated files hold secrets. Atomic replacement also fixes the
+// permissions of older files and avoids following a predictable temp link.
+func writePrivateYAML(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".mautrix-max-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }

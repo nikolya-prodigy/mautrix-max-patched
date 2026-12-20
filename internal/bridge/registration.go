@@ -190,7 +190,7 @@ func GenerateRegistration(cfgPath, regPath string) error {
 		}
 	}
 
-	if err := os.WriteFile(regPath, data, 0600); err != nil {
+	if err := writePrivateYAML(regPath, data); err != nil {
 		return fmt.Errorf("failed to write registration file %s: %w", regPath, err)
 	}
 
