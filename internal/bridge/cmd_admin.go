@@ -26,8 +26,9 @@ func handleAdminCommands(c *commandContext) bool {
 			sendEncryptedNotice(ctx, evt.RoomID, "Не удалось проверить или опубликовать ключи перекрёстной подписи.")
 			return true
 		}
-		if cryptoHelper != nil && cryptoHelper.Machine() != nil {
-			_ = cryptoHelper.Machine().ShareKeys(ctx, 0)
+		if err := replenishBotKeys(ctx, cryptoHelper.Machine()); err != nil {
+			sendEncryptedNotice(ctx, evt.RoomID, "Не удалось обновить одноразовые ключи устройства.")
+			return true
 		}
 		sendEncryptedNotice(ctx, evt.RoomID, "<b>Ключи E2EE обновлены.</b> Все сессии синхронизированы.")
 		return true

@@ -59,7 +59,7 @@ func main() {
 
 	br := bridge.NewBridge(&bridge.AppConfig)
 	if err := br.Init(homeserverURL, appserviceURL, port, resetE2EE); err != nil {
-		log.Fatalf("Failed to initialize bridge: %v", err)
+		log.Fatalf("[Bridge ERROR] Failed to initialize bridge: %v", err)
 	}
 
 	br.Start()

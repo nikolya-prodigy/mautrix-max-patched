@@ -269,7 +269,7 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 	if err := GenerateAndUploadCrossSigningKeys(b.Ctx); err != nil {
 		log.Printf("[CrossSigning] Could not initialize bot signing keys (%T)", err)
 	}
-	if err := b.CryptoHelper.Machine().ShareKeys(b.Ctx, -1); err != nil {
+	if err := replenishBotKeys(b.Ctx, b.CryptoHelper.Machine()); err != nil {
 		if b.Config.Bridge.Encryption.Require {
 			return fmt.Errorf("publish bot device keys: %w", err)
 		}
@@ -310,4 +310,23 @@ func (b *Bridge) Stop() {
 		_ = b.DB.Close()
 	}
 	log.Println("Mautrix-max bridge stopped gracefully.")
+}
+
+// CryptoHelper.Init has already verified or created the device. Query the
+// current stock before calling ShareKeys, which may resend a pending batch
+// even when the server already holds enough keys.
+func replenishBotKeys(ctx context.Context, machine *crypto.OlmMachine) error {
+	return replenishIfLow(ctx, machine.Client, int(machine.GetAccount().Internal.MaxNumberOfOneTimeKeys()/2), machine.ShareKeys)
+}
+
+func replenishIfLow(ctx context.Context, client *mautrix.Client, target int, share func(context.Context, int) error) error {
+	resp, err := client.UploadKeys(ctx, &mautrix.ReqUploadKeys{})
+	if err != nil {
+		return err
+	}
+	count := resp.OneTimeKeyCounts.SignedCurve25519
+	if count >= target {
+		return nil
+	}
+	return share(ctx, count)
 }
