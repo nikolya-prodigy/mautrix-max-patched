@@ -93,7 +93,7 @@ func sendMatrixVoice(ctx context.Context, client *maxgo.Client, room id.RoomID, 
 		sendEncryptedNotice(ctx, room, "Не удалось преобразовать голосовое сообщение. Запись не отправлена в MAX.")
 		return
 	}
-	audioID, err := client.UploadVoice(ctx, ogg)
+	upload, err := client.UploadVoice(ctx, ogg)
 	if err != nil {
 		log.Printf("[Voice ERROR] Upload failed: %v", err)
 		sendEncryptedNotice(ctx, room, "Не удалось загрузить голосовое сообщение в MAX.")
@@ -101,7 +101,7 @@ func sendMatrixVoice(ctx context.Context, client *maxgo.Client, room id.RoomID, 
 	}
 	cid := client.NextCID()
 	registerOutgoingCID(cid, eventID)
-	if err = client.SendVoiceWithReplyCID(ctx, chatID, cid, audioID, duration, wave, replyTo); err != nil {
+	if err = client.SendVoiceWithReplyCID(ctx, chatID, cid, upload, duration, wave, replyTo); err != nil {
 		rollbackOutgoingCID(cid)
 		log.Printf("[Voice ERROR] Send not confirmed (%T)", err)
 		sendEncryptedNotice(ctx, room, "MAX не подтвердил отправку голосового сообщения. Проверь чат в MAX перед повторной отправкой.")

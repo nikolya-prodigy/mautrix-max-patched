@@ -32,16 +32,9 @@ func TestVoiceUploadAndSend(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ogg := []byte("OggS-test-recording")
 			upload := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				file, header, err := r.FormFile("file")
-				if err != nil {
-					t.Error(err)
-					http.Error(w, "bad", 400)
-					return
-				}
-				defer file.Close()
-				data, _ := io.ReadAll(file)
-				if r.Method != "POST" || header.Filename != "voice.ogg" || header.Header.Get("Content-Type") != "audio/ogg" || !bytes.Equal(data, ogg) {
-					t.Error("wrong audio form")
+				data, err := io.ReadAll(r.Body)
+				if err != nil || r.Method != "POST" || r.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-%d/%d", len(ogg)-1, len(ogg)) || r.Header.Get("Content-Disposition") != "attachment; filename=voice.ogg" || r.Header.Get("Content-Type") != "application/octet-stream" || !bytes.Equal(data, ogg) {
+					t.Error("wrong direct audio upload")
 				}
 				if scenario == "bad upload" {
 					fmt.Fprint(w, `{"error_code":"1","error_data":"AUDIO_VALIDATION_FAILED"}`)
@@ -62,13 +55,13 @@ func TestVoiceUploadAndSend(t *testing.T) {
 					if fmt.Sprint(args["type"]) != "2" || fmt.Sprint(args["uploaderType"]) != "1" {
 						t.Errorf("bad voice slot %v", args)
 					}
-					result = map[string]any{"info": []any{map[string]any{"videoId": NewMaxID(777), "token": "unused", "url": upload.URL}}}
+					result = map[string]any{"info": []any{map[string]any{"videoId": NewMaxID(777), "token": "voice-token", "url": upload.URL}}}
 				case OpcodeSendMessage:
 					n := sent.Add(1)
 					payload := p.Payload.(map[string]any)
 					msg := payload["message"].(map[string]any)
 					att := msg["attaches"].([]any)[0].(map[string]any)
-					if parseExtInt64(payload["chatId"]) != 55 || parseExtInt64(msg["cid"]) != 99 || parseExtInt64(msg["link"].(map[string]any)["messageId"]) != 123 || att["_type"] != "AUDIO" || parseExtInt64(att["audioId"]) != 777 || att["token"] != nil || att["fileId"] != nil || att["videoId"] != nil || fmt.Sprint(att["duration"]) != "1700" || len(att["wave"].([]byte)) != 80 {
+					if parseExtInt64(payload["chatId"]) != 55 || parseExtInt64(msg["cid"]) != 99 || parseExtInt64(msg["link"].(map[string]any)["messageId"]) != 123 || att["_type"] != "AUDIO" || parseExtInt64(att["audioId"]) != 777 || att["token"] != "voice-token" || att["fileId"] != nil || att["videoId"] != nil || fmt.Sprint(att["duration"]) != "1700" || len(att["wave"].([]byte)) != 80 {
 						t.Errorf("bad voice payload %v", payload)
 					}
 					switch scenario {
@@ -97,22 +90,22 @@ func TestVoiceUploadAndSend(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			id, err := client.UploadVoice(ctx, ogg)
+			uploadRef, err := client.UploadVoice(ctx, ogg)
 			if scenario == "bad upload" {
-				if err == nil || id != 0 || sent.Load() != 0 {
+				if err == nil || uploadRef.audioID != 0 || sent.Load() != 0 {
 					t.Fatal("did not reject validation error")
 				}
 				return
 			}
-			if err != nil || id != 777 {
-				t.Fatalf("voice slot: %v %v", id, err)
+			if err != nil || uploadRef.audioID != 777 {
+				t.Fatalf("voice slot: %v %v", uploadRef.audioID, err)
 			}
 			if scenario == "lost ack" {
 				var stop context.CancelFunc
 				ctx, stop = context.WithTimeout(ctx, 250*time.Millisecond)
 				defer stop()
 			}
-			err = client.SendVoiceWithReplyCID(ctx, 55, 99, id, 1700, make([]byte, 80), 123)
+			err = client.SendVoiceWithReplyCID(ctx, 55, 99, uploadRef, 1700, make([]byte, 80), 123)
 			want := int32(1)
 			if scenario == "not ready" {
 				want = 2

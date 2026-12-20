@@ -7,63 +7,55 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"strings"
 	"time"
 )
 
+// VoiceUpload keeps the audio reference and its upload token together.
+type VoiceUpload struct {
+	audioID int64
+	token   string
+}
+
 // UploadVoice requests an audio slot on the video service. A document fileId
 // cannot be used as an audioId, even if the uploaded bytes are Ogg Opus.
-func (c *Client) UploadVoice(ctx context.Context, ogg []byte) (int64, error) {
+func (c *Client) UploadVoice(ctx context.Context, ogg []byte) (VoiceUpload, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	audioID, _, url, err := c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "voice", map[string]interface{}{
-		"count": 1, "type": 2, "uploaderType": 1, "profile": false,
+	audioID, token, url, err := c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "voice", map[string]interface{}{
+		"count": 1, "type": 2, "uploaderType": 1,
 	})
-	if err != nil || audioID == 0 || url == "" {
-		return 0, errors.New("voice upload slot unavailable")
+	if err != nil || (audioID == 0 && token == "") || url == "" {
+		return VoiceUpload{}, errors.New("voice upload slot unavailable")
 	}
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	h := make(textproto.MIMEHeader)
-	h.Set("Content-Disposition", `form-data; name="file"; filename="voice.ogg"`)
-	h.Set("Content-Type", "audio/ogg")
-	part, err := w.CreatePart(h)
+	// Direct voice slots expect the Ogg stream itself and a byte range.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(ogg))
 	if err != nil {
-		return 0, err
+		return VoiceUpload{}, errors.New("invalid voice upload URL")
 	}
-	if _, err = part.Write(ogg); err != nil {
-		return 0, err
-	}
-	if err = w.Close(); err != nil {
-		return 0, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &body)
-	if err != nil {
-		return 0, errors.New("invalid voice upload URL")
-	}
-	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Disposition", "attachment; filename=voice.ogg")
+	req.Header.Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(ogg)-1, len(ogg)))
 	req.Header.Set("User-Agent", DefaultUA)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		// Network errors may include a signed upload URL.
-		return 0, errors.New("voice upload request failed")
+		return VoiceUpload{}, errors.New("voice upload request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, fmt.Errorf("voice upload HTTP %d", resp.StatusCode)
+		return VoiceUpload{}, fmt.Errorf("voice upload HTTP %d", resp.StatusCode)
 	}
 	// The upload service also returns validation errors with HTTP 200.
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
 	if err != nil || len(data) > 64*1024 {
-		return 0, errors.New("invalid voice upload response")
+		return VoiceUpload{}, errors.New("invalid voice upload response")
 	}
 	if err = checkVoiceUploadResponse(bytes.TrimSpace(data)); err != nil {
-		return 0, err
+		return VoiceUpload{}, err
 	}
-	return audioID, nil
+	return VoiceUpload{audioID: audioID, token: token}, nil
 }
 
 func checkVoiceUploadResponse(data []byte) error {
@@ -88,18 +80,20 @@ func checkVoiceUploadResponse(data []byte) error {
 
 // SendVoiceWithReplyCID waits for the server acknowledgement while leaving the
 // normal response handler in charge of the Matrix event -> MAX message mapping.
-func (c *Client) SendVoiceWithReplyCID(ctx context.Context, chatID, cid, audioID int64, durationMS int, wave []byte, replyTo int64) error {
+func (c *Client) SendVoiceWithReplyCID(ctx context.Context, chatID, cid int64, upload VoiceUpload, durationMS int, wave []byte, replyTo int64) error {
 	c.mu.Lock()
 	if chatID == c.viewerID {
 		chatID = 0
 	}
 	c.mu.Unlock()
-	msg := MessageBody{
-		CID: NewMaxID(cid),
-		Attaches: []map[string]interface{}{{
-			"_type": "AUDIO", "audioId": NewMaxID(audioID), "duration": durationMS, "wave": wave,
-		}},
+	attach := map[string]any{"_type": "AUDIO", "duration": durationMS, "wave": wave}
+	if upload.audioID != 0 {
+		attach["audioId"] = NewMaxID(upload.audioID)
 	}
+	if upload.token != "" {
+		attach["token"] = upload.token
+	}
+	msg := MessageBody{CID: NewMaxID(cid), Attaches: []map[string]any{attach}}
 	if replyTo != 0 {
 		msg.Link = map[string]interface{}{"messageId": NewMaxID(replyTo), "type": "REPLY"}
 	}
@@ -114,7 +108,7 @@ func (c *Client) SendVoiceWithReplyCID(ctx context.Context, chatID, cid, audioID
 	var rejection *serverError
 	if errors.As(err, &rejection) && strings.HasSuffix(rejection.code, ".not.ready") {
 		// Only retry an explicit rejection. A lost ACK may mean delivery succeeded.
-		c.WaitForFileReady(ctx, audioID, 5*time.Second)
+		c.WaitForFileReady(ctx, upload.audioID, 5*time.Second)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
