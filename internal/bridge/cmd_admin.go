@@ -22,7 +22,10 @@ func handleAdminCommands(c *commandContext) bool {
 			return true
 		}
 		AutoTrustDevices(ctx)
-		_ = GenerateAndUploadCrossSigningKeys(ctx)
+		if err := GenerateAndUploadCrossSigningKeys(ctx); err != nil {
+			sendEncryptedNotice(ctx, evt.RoomID, "Не удалось проверить или опубликовать ключи перекрёстной подписи.")
+			return true
+		}
 		if cryptoHelper != nil && cryptoHelper.Machine() != nil {
 			_ = cryptoHelper.Machine().ShareKeys(ctx, 0)
 		}

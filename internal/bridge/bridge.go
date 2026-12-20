@@ -266,7 +266,9 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 		b.BotClient.DeviceID, minTrust, b.Config.Bridge.Encryption.IsKeySharingAllowed())
 
 	AutoTrustDevices(b.Ctx)
-	_ = GenerateAndUploadCrossSigningKeys(b.Ctx)
+	if err := GenerateAndUploadCrossSigningKeys(b.Ctx); err != nil {
+		log.Printf("[CrossSigning] Could not initialize bot signing keys (%T)", err)
+	}
 	if err := b.CryptoHelper.Machine().ShareKeys(b.Ctx, -1); err != nil {
 		if b.Config.Bridge.Encryption.Require {
 			return fmt.Errorf("publish bot device keys: %w", err)
