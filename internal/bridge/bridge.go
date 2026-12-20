@@ -286,6 +286,8 @@ func (b *Bridge) Start() {
 
 	go startPollSyncWorker(b.Ctx)
 
+	// Publish readiness after initialization, before HTTP handlers can read it.
+	b.AS.Ready = true
 	go func() {
 		log.Printf("[Appservice] Starting HTTP server listening on 0.0.0.0:%d...", DefaultHttpPort)
 		b.AS.Start()
