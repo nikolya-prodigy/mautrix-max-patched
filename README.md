@@ -331,7 +331,7 @@ Only a live message from the other participant can open a DM. Login, history, re
 | `переподключить` | Force reconnect of the MAX gateway |
 | `обновить-ключи` | Re-trust devices, upload cross-signing keys, and share OTKs |
 | `обновить-аватары` | Force-refresh badged room avatars |
-| `очистить-все` / `удалить-все` | Soft-clear or purge all portal rooms |
+| `очистить-все` / `удалить-все` | Soft-clear or purge all portal rooms. Manual mode disables `удалить-все`, Synapse admin operations and direct writes to the homeserver database. Direct invites use Matrix `is_direct`. |
 
 ---
 

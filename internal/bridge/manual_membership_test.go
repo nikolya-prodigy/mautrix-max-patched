@@ -90,3 +90,12 @@ func TestRequireUniqueOwner(t *testing.T) {
 		t.Fatal("conflicting portal accepted")
 	}
 }
+
+func TestManualModeAvoidsSynapseAdminAccess(t *testing.T) {
+	setupSyncPolicyTest(t, SyncConfig{ManualPortals: true})
+	t.Setenv("SYNAPSE_ADMIN_TOKEN", "unused")
+	AppConfig.Bridge.Database = "postgres://localhost/mautrix_max_db"
+	if getSynapseAdminToken() != "" || getSynapseDB() != nil {
+		t.Fatal("manual portals must not use Synapse admin credentials or its private tables")
+	}
+}

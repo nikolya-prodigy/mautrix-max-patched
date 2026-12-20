@@ -406,6 +406,10 @@ func handleAdminCommands(c *commandContext) bool {
 
 	case cmdClean == "очистить-все" || cmdClean == "удалить-все":
 		isPurge := cmdClean == "удалить-все"
+		if isPurge && AppConfig.Sync.ManualPortals {
+			sendEncryptedNotice(ctx, evt.RoomID, "В ручном режиме удаление через API администратора Synapse отключено. Для отключения отдельной комнаты используйте <code>скрыть &lt;номер&gt;</code>.")
+			return true
+		}
 		var userMXID id.UserID
 		if u != nil {
 			userMXID = u.MXID

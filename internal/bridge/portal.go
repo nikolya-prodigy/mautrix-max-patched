@@ -712,7 +712,7 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 		if chanGhost != nil {
 			initialInvites = append(initialInvites, chanGhost.UserID)
 		}
-	} else if isDirect {
+	} else if isDirect && !AppConfig.Bridge.Encryption.Require {
 		partnerUID := chatID
 		if user.MaxViewerID != 0 && chatID > 0 {
 			xorID := user.MaxViewerID ^ chatID
@@ -727,6 +727,11 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 		}
 	}
 
+	// Synapse applies is_direct to invites included in createRoom.
+	directInvite := isDirect && AppConfig.Sync.ManualPortals
+	if directInvite {
+		initialInvites = append(initialInvites, userMXID)
+	}
 	req := &mautrix.ReqCreateRoom{
 		Name:          title,
 		Topic:         roomTopic,
@@ -847,10 +852,11 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 		}
 	}
 
-	// Invite the user last, once room metadata, avatar, ghost, and Space link are all in place.
-	_, err = as.BotIntent().InviteUser(ctx, createResp.RoomID, &mautrix.ReqInviteUser{UserID: userMXID})
-	if err != nil {
-		log.Printf("[Portal Error] Failed to invite user %s to room %s: %v", userMXID, createResp.RoomID, err)
+	if !directInvite {
+		_, err = as.BotIntent().InviteUser(ctx, createResp.RoomID, &mautrix.ReqInviteUser{UserID: userMXID})
+		if err != nil {
+			log.Printf("[Portal Error] Failed to invite user %s to room %s: %v", userMXID, createResp.RoomID, err)
+		}
 	}
 
 	log.Printf("[Portal Room Created] Room ID: %s for MAX ChatID=%d (%s) User=%s", createResp.RoomID, chatID, title, userMXID)
@@ -1084,6 +1090,11 @@ var (
 )
 
 func getSynapseDB() *sql.DB {
+	// Manual deployments have a separate database and no permission to
+	// edit homeserver account data. Never derive a Synapse DSN from ours.
+	if AppConfig.Sync.ManualPortals {
+		return nil
+	}
 	synapseDBOnce.Do(func() {
 		uri := AppConfig.Bridge.Database
 		if !strings.Contains(uri, "postgres") {

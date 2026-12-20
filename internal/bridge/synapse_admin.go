@@ -18,6 +18,9 @@ import (
 )
 
 func getSynapseAdminToken() string {
+	if AppConfig.Sync.ManualPortals {
+		return ""
+	}
 	if tok := os.Getenv("SYNAPSE_ADMIN_TOKEN"); tok != "" {
 		return tok
 	}
@@ -45,9 +48,11 @@ func purgeRoomFromSynapse(ctx context.Context, roomID id.RoomID) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if tok := getSynapseAdminToken(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	tok := getSynapseAdminToken()
+	if tok == "" {
+		return
 	}
+	req.Header.Set("Authorization", "Bearer "+tok)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
@@ -67,9 +72,11 @@ func purgeMediaFromSynapse(ctx context.Context) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if tok := getSynapseAdminToken(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	tok := getSynapseAdminToken()
+	if tok == "" {
+		return
 	}
+	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
