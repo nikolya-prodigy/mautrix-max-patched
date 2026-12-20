@@ -28,8 +28,12 @@ func TestVoiceUploadResponse(t *testing.T) {
 }
 
 func TestVoiceUploadAndSend(t *testing.T) {
-	for _, scenario := range []string{"success", "not ready", "rejected", "lost ack", "bad upload"} {
+	for _, scenario := range []string{"success", "short clip", "not ready", "rejected", "lost ack", "bad upload"} {
 		t.Run(scenario, func(t *testing.T) {
+			duration, wantDuration := 1700, "1700"
+			if scenario == "short clip" {
+				duration, wantDuration = 520, "1000"
+			}
 			ogg := []byte("OggS-test-recording")
 			upload := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				data, err := io.ReadAll(r.Body)
@@ -61,7 +65,7 @@ func TestVoiceUploadAndSend(t *testing.T) {
 					payload := p.Payload.(map[string]any)
 					msg := payload["message"].(map[string]any)
 					att := msg["attaches"].([]any)[0].(map[string]any)
-					if parseExtInt64(payload["chatId"]) != 55 || parseExtInt64(msg["cid"]) != 99 || parseExtInt64(msg["link"].(map[string]any)["messageId"]) != 123 || att["_type"] != "AUDIO" || parseExtInt64(att["audioId"]) != 777 || att["token"] != "voice-token" || att["fileId"] != nil || att["videoId"] != nil || fmt.Sprint(att["duration"]) != "1700" || len(att["wave"].([]byte)) != 80 {
+					if parseExtInt64(payload["chatId"]) != 55 || parseExtInt64(msg["cid"]) != 99 || parseExtInt64(msg["link"].(map[string]any)["messageId"]) != 123 || att["_type"] != "AUDIO" || parseExtInt64(att["audioId"]) != 777 || att["token"] != "voice-token" || att["fileId"] != nil || att["videoId"] != nil || fmt.Sprint(att["duration"]) != wantDuration || len(att["wave"].([]byte)) != 80 {
 						t.Errorf("bad voice payload %v", payload)
 					}
 					switch scenario {
@@ -105,7 +109,7 @@ func TestVoiceUploadAndSend(t *testing.T) {
 				ctx, stop = context.WithTimeout(ctx, 250*time.Millisecond)
 				defer stop()
 			}
-			err = client.SendVoiceWithReplyCID(ctx, 55, 99, uploadRef, 1700, make([]byte, 80), 123)
+			err = client.SendVoiceWithReplyCID(ctx, 55, 99, uploadRef, duration, bytes.Repeat([]byte{127}, 80), 123)
 			want := int32(1)
 			if scenario == "not ready" {
 				want = 2

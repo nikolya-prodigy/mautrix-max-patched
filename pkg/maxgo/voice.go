@@ -86,7 +86,9 @@ func (c *Client) SendVoiceWithReplyCID(ctx context.Context, chatID, cid int64, u
 		chatID = 0
 	}
 	c.mu.Unlock()
-	attach := map[string]any{"_type": "AUDIO", "duration": durationMS, "wave": wave}
+	// The MAX recorder reports at least one second, including for shorter
+	// clips. This affects the attachment metadata only.
+	attach := map[string]any{"_type": "AUDIO", "duration": max(1000, durationMS), "wave": wave}
 	if upload.audioID != 0 {
 		attach["audioId"] = NewMaxID(upload.audioID)
 	}

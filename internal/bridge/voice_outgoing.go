@@ -37,12 +37,14 @@ func matrixVoiceWave(evt *event.Event) []byte {
 	if !voice {
 		return nil
 	}
+	// MSC1767 amplitudes are 0..1024. The MAX recorder uses 80 values
+	// with only the low seven bits set, even for full-scale peaks.
 	wave := make([]byte, 80)
 	if msg != nil && msg.MSC1767Audio != nil && len(msg.MSC1767Audio.Waveform) > 0 {
 		samples := msg.MSC1767Audio.Waveform
 		for i := range wave {
 			value := samples[i*len(samples)/len(wave)]
-			wave[i] = byte(min(1024, max(0, value)) * 255 / 1024)
+			wave[i] = byte((min(1024, max(0, value))*127 + 512) / 1024)
 		}
 	}
 	return wave

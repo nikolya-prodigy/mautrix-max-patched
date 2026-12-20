@@ -35,8 +35,24 @@ func TestMatrixVoiceWave(t *testing.T) {
 		if (len(wave) == 80) != tc.voice {
 			t.Errorf("wrong voice detection for %s", tc.content)
 		}
-		if bytes.Contains([]byte(tc.content), []byte("1024")) && (len(wave) != 80 || wave[0] != 0 || wave[79] != 255) {
-			t.Error("wrong waveform")
+	}
+}
+
+func TestVoiceWaveAmplitudeRange(t *testing.T) {
+	var e event.Event
+	e.Content.Parsed = &event.MessageEventContent{
+		MsgType:      event.MsgAudio,
+		MSC3245Voice: &event.MSC3245Voice{},
+		MSC1767Audio: &event.MSC1767Audio{Waveform: []int{-10, 0, 512, 1024, 2048}},
+	}
+	wave := matrixVoiceWave(&e)
+	if len(wave) != 80 {
+		t.Fatalf("got %d bars", len(wave))
+	}
+	for i, value := range wave {
+		want := []byte{0, 0, 64, 127, 127}[i/16]
+		if value != want {
+			t.Errorf("bar %d = %d, want %d", i, value, want)
 		}
 	}
 }
