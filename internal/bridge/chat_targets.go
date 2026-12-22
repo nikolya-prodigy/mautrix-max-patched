@@ -1,10 +1,14 @@
 package bridge
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"maunium.net/go/mautrix/id"
 )
@@ -14,6 +18,134 @@ type chatEntry struct {
 	title    string
 	roomID   id.RoomID
 	chatType string
+}
+
+// Prefer the actual participant reported by MAX. XOR is a fallback for
+// dialogs restored from storage or received without participants.
+func (u *User) dialogPeer(cid, viewer int64) int64 {
+	if cid <= 0 || cid == viewer {
+		return 0
+	}
+	if cid == MaxSystemBotUserID {
+		return MaxSystemBotUserID
+	}
+	if mapped, ok := u.ChatToUserID.Load(cid); ok {
+		if uid, ok := mapped.(int64); ok && uid > 0 && uid != viewer {
+			return uid
+		}
+	}
+	if viewer > 0 {
+		return viewer ^ cid
+	}
+	return 0
+}
+
+func missingChatTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return true
+	}
+	for _, prefix := range []string{"Пользователь ", "Диалог ", "Чат ", "User ", "Chat "} {
+		if suffix, ok := strings.CutPrefix(title, prefix); ok {
+			_, err := strconv.ParseUint(suffix, 10, 64)
+			return err == nil
+		}
+	}
+	return false
+}
+
+// Only an explicit chat list request may fetch names for unopened dialogs.
+// Never enumerate group members or use another login's profile cache.
+// Returns false if the session is no longer authorized.
+func (u *User) resolveMissingChatTitles(ctx context.Context) bool {
+	u.mu.RLock()
+	viewer, client := u.MaxViewerID, u.MaxClient
+	if !u.IsAuthed || viewer <= 0 {
+		u.mu.RUnlock()
+		return false
+	}
+	chats := make(map[int64][]int64)
+	var missing []int64
+	names := make(map[int64]string)
+	for cid, title := range u.PortalTitles {
+		kind := u.PortalChatTypes[cid]
+		if (kind != "DIALOG" && kind != "BOT") || !missingChatTitle(title) {
+			continue
+		}
+		uid := u.dialogPeer(cid, viewer)
+		if uid <= 0 {
+			continue
+		}
+		if _, seen := chats[uid]; !seen {
+			if name := u.privateContact(uid).name; !missingChatTitle(name) {
+				names[uid] = name
+			} else if uid == MaxSystemBotUserID {
+				names[uid] = MaxSystemBotTitle
+			} else {
+				missing = append(missing, uid)
+			}
+		}
+		chats[uid] = append(chats[uid], cid)
+	}
+	u.mu.RUnlock()
+
+	var profiles []any
+	if len(missing) > 0 && client != nil && client.IsConnected() {
+		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for batch := range slices.Chunk(missing, 50) {
+			contacts, err := client.LookupContacts(lookupCtx, batch)
+			if err != nil {
+				log.Printf("[Chat list WARN] Profile lookup failed (%T)", err)
+				break
+			}
+			for _, contact := range contacts {
+				uid := parseMaxInt64(contact["id"])
+				if !slices.Contains(batch, uid) {
+					continue
+				}
+				profiles = append(profiles, contact)
+				if name := extractContactDisplayName(contact); !missingChatTitle(name) {
+					names[uid] = name
+				}
+			}
+		}
+	}
+
+	u.mu.Lock()
+	if !u.IsAuthed || viewer != u.MaxViewerID || client != u.MaxClient {
+		u.mu.Unlock()
+		return false
+	}
+	for _, raw := range profiles {
+		contact := raw.(map[string]any)
+		u.rememberServiceContact(parseMaxInt64(contact["id"]), contact)
+	}
+	type titleUpdate struct {
+		cid            int64
+		previous, name string
+	}
+	var changed []titleUpdate
+	for uid, name := range names {
+		for _, cid := range chats[uid] {
+			title, exists := u.PortalTitles[cid]
+			kind := u.PortalChatTypes[cid]
+			if exists && (kind == "DIALOG" || kind == "BOT") && missingChatTitle(title) && u.dialogPeer(cid, viewer) == uid {
+				u.PortalTitles[cid] = name
+				changed = append(changed, titleUpdate{cid, title, name})
+			}
+		}
+	}
+	u.mu.Unlock()
+	u.recordContactRefs(profiles, 0)
+	if u.DB != nil {
+		for _, update := range changed {
+			if err := u.DB.updatePortalTitle(update.cid, u.MXID, update.previous, update.name); err != nil {
+				log.Printf("[Chat list WARN] Failed to save title (%T)", err)
+			}
+		}
+	}
+	return true
 }
 
 func getSortedChatEntries(u *User) (groups, direct, bots []chatEntry) {
@@ -43,19 +175,10 @@ func getSortedChatEntries(u *User) (groups, direct, bots []chatEntry) {
 		if isSavedMessagesChatIDForUser(u, cid) {
 			title = SavedMessagesTitle
 		} else {
-			// Resolve peer user ID for a 1-on-1 dialog.
-			var partnerID int64
-			if viewerID != 0 && cid > 0 {
-				partnerID = viewerID ^ cid
-			}
-			if partnerID == 0 && cid > 0 {
-				if mappedUID, ok := u.ChatToUserID.Load(cid); ok {
-					partnerID = mappedUID.(int64)
-				}
-			}
+			partnerID := u.dialogPeer(cid, viewerID)
 
 			if AppConfig.Sync.IsolateContacts {
-				if info := u.privateContact(partnerID); info.name != "" {
+				if info := u.privateContact(partnerID); !missingChatTitle(info.name) {
 					title = info.name
 				}
 			} else if partnerID != 0 {

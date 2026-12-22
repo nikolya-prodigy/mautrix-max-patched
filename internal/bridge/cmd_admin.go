@@ -552,7 +552,7 @@ func handleAdminCommands(c *commandContext) bool {
 		sendEncryptedNotice(ctx, evt.RoomID, helpHTML)
 		return true
 
-	case cmdClean == "помощь админ":
+	case strings.EqualFold(cmdClean, "помощь админ"):
 		if !HasPermission(evt.Sender, PermissionAdmin) {
 			sendEncryptedNotice(ctx, evt.RoomID, "<b>Доступ запрещен:</b> команда доступна только администратору моста.")
 			return true

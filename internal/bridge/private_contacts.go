@@ -106,7 +106,7 @@ func (u *User) privateDialogContact(cid int64) contactResolvedInfo {
 	if viewer <= 0 || viewer == cid {
 		return contactResolvedInfo{}
 	}
-	return u.privateContact(viewer ^ cid)
+	return u.privateContact(u.dialogPeer(cid, viewer))
 }
 
 func (u *User) privatePortalAvatar(cid int64) string {

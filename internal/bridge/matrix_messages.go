@@ -132,7 +132,7 @@ func handleOutgoingMatrixMessage(ctx context.Context, user *User, evt *event.Eve
 
 	// In-portal service commands require a leading '!' prefix so regular messages are never intercepted.
 	if strings.HasPrefix(cleanBody, "!") {
-		cmdToken := strings.TrimSpace(strings.TrimPrefix(cleanBody, "!"))
+		cmdToken := normalizeCommand(cleanBody)
 		parts := strings.Fields(cmdToken)
 		if len(parts) > 0 && parts[0] == "история" {
 			handlePortalBackfill(ctx, user, evt, cmdToken, targetChatID)
@@ -146,7 +146,7 @@ func handleOutgoingMatrixMessage(ctx context.Context, user *User, evt *event.Eve
 			handlePortalOnlineStatus(ctx, user, evt, targetChatID)
 			return
 		}
-		if handleControlRoomCommands(ctx, user, evt, cmdToken) {
+		if handleControlRoomCommands(ctx, user, evt, cleanBody) {
 			return
 		}
 	}

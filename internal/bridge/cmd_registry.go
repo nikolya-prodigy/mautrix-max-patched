@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"unicode"
 
 	maxgo "github.com/papaklim/mautrix-max/pkg/maxgo"
 	"maunium.net/go/mautrix/event"
@@ -28,6 +29,17 @@ var controlCommandGroups = []commandGroup{
 	{name: "portals", handler: handlePortalCommands},
 }
 
+// Fold the verb only. Passwords, invite links and names are case-sensitive.
+func normalizeCommand(body string) string {
+	cmd := strings.TrimSpace(body)
+	cmd = strings.TrimPrefix(cmd, "!")
+	cmd = strings.TrimSpace(strings.TrimPrefix(cmd, "/"))
+	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
+		return strings.ToLower(cmd[:i]) + " " + strings.TrimSpace(cmd[i:])
+	}
+	return strings.ToLower(cmd)
+}
+
 // handleControlRoomCommands dispatches bot commands sent in the control DM or prefixed portal commands.
 func handleControlRoomCommands(ctx context.Context, u *User, evt *event.Event, body string) bool {
 	if !HasPermission(evt.Sender, PermissionUser) {
@@ -41,21 +53,21 @@ func handleControlRoomCommands(ctx context.Context, u *User, evt *event.Event, b
 	}
 
 	var client *maxgo.Client
-	if u != nil && u.MaxClient != nil && u.MaxClient.IsConnected() {
+	if u != nil {
+		u.mu.RLock()
 		client = u.MaxClient
+		u.mu.RUnlock()
+		if client != nil && !client.IsConnected() {
+			client = nil
+		}
 	}
-
-	cmdClean := strings.TrimSpace(body)
-	cmdClean = strings.TrimPrefix(cmdClean, "!")
-	cmdClean = strings.TrimPrefix(cmdClean, "/")
-	cmdClean = strings.TrimSpace(cmdClean)
 
 	c := &commandContext{
 		ctx:      ctx,
 		u:        u,
 		client:   client,
 		evt:      evt,
-		cmdClean: cmdClean,
+		cmdClean: normalizeCommand(body),
 	}
 
 	for _, group := range controlCommandGroups {

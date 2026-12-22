@@ -10,6 +10,16 @@ import (
 // GetContacts synchronously requests contact profiles (Opcode 32), correlating the response by Seq.
 // Uses non-exclusive SendPacketWithResponse so shared Opcode 32 handlers can also update caches and storage.
 func (c *Client) GetContacts(ctx context.Context, contactIDs []int64) ([]map[string]interface{}, error) {
+	return c.getContacts(ctx, contactIDs, false)
+}
+
+// LookupContacts returns profiles only to the caller, without triggering
+// synchronization or provisioning in the general contact handlers.
+func (c *Client) LookupContacts(ctx context.Context, contactIDs []int64) ([]map[string]interface{}, error) {
+	return c.getContacts(ctx, contactIDs, true)
+}
+
+func (c *Client) getContacts(ctx context.Context, contactIDs []int64, exclusive bool) ([]map[string]interface{}, error) {
 	if len(contactIDs) == 0 {
 		return nil, nil
 	}
@@ -17,7 +27,11 @@ func (c *Client) GetContacts(ctx context.Context, contactIDs []int64) ([]map[str
 		Count:      len(contactIDs),
 		ContactIDs: contactIDs,
 	}
-	pkt, err := c.SendPacketWithResponse(ctx, 0, OpcodeGetChats, payload)
+	send := c.SendPacketWithResponse
+	if exclusive {
+		send = c.SendPacketExclusive
+	}
+	pkt, err := send(ctx, 0, OpcodeGetChats, payload)
 	if err != nil {
 		return nil, err
 	}

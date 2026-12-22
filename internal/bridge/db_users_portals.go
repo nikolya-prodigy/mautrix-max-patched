@@ -265,6 +265,14 @@ func (d *Database) GetAllPortals() ([]*DBPortal, error) {
 	return portals, nil
 }
 
+// Do not resurrect a removed portal or overwrite concurrent room or title changes.
+func (d *Database) updatePortalTitle(cid int64, owner id.UserID, previous, title string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.db.Exec(`UPDATE portals SET title = $1 WHERE chat_id = $2 AND receiver_mxid = $3 AND COALESCE(title, '') = $4`, title, cid, string(owner), previous)
+	return err
+}
+
 func (d *Database) SavePortal(p *DBPortal) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
