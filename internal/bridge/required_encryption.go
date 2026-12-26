@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"maunium.net/go/mautrix"
+	"maunium.net/go/mautrix/appservice"
 	"maunium.net/go/mautrix/crypto/attachment"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -82,6 +83,10 @@ func requiredRoomRecipient(ctx context.Context, room id.RoomID) (id.UserID, erro
 // Only the bot has a Matrix device. Encrypt explicitly so that missing room
 // state or an SDK error can never turn a required send into a plaintext send.
 func sendRequiredEvent(ctx context.Context, room id.RoomID, typ event.Type, content any, ts int64) (*mautrix.RespSendEvent, error) {
+	return sendRequiredAs(ctx, nil, room, typ, content, ts)
+}
+
+func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.RoomID, typ event.Type, content any, ts int64) (*mautrix.RespSendEvent, error) {
 	cli := as.BotClient()
 	if cli.Crypto == nil || cli.StateStore == nil {
 		return nil, fmt.Errorf("Matrix encryption unavailable")
@@ -119,7 +124,12 @@ func sendRequiredEvent(ctx context.Context, room id.RoomID, typ event.Type, cont
 	if enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 {
 		return nil, fmt.Errorf("missing Megolm ciphertext")
 	}
-	return as.BotIntent().SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
+	sender := encryptedSender(room, recipient, intent)
+	if sender.UserID != as.BotMXID() && !cli.StateStore.IsInRoom(ctx, room, sender.UserID) {
+		senderProfiles.Delete(portalSender{room, sender.UserID})
+		return nil, fmt.Errorf("portal sender no longer joined")
+	}
+	return sender.SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
 }
 
 func uploadRelayMedia(ctx context.Context, data []byte, mime string) (id.ContentURIString, *event.EncryptedFileInfo, error) {

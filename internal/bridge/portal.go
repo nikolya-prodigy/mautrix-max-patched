@@ -321,6 +321,9 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 			// Channel write access is controlled by MAX. A reconnect must
 			// not turn a reader into a moderator.
 			kind := u.GetPortalChatType(cid)
+			if kind == "DIALOG" && AppConfig.Sync.EncryptedGhosts {
+				u.encryptedPortalGhost(ctx, cid, 0, rid, false)
+			}
 			if kind != "CHANNEL" && kind != "BROADCAST" && !isMaxSystemBotChatIDForUser(u, cid) {
 				ensureUserModeratorInRoom(ctx, as, rid, userMXID)
 			}
@@ -818,6 +821,9 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 	if user != nil {
 		user.mu.Lock()
 		user.PortalRooms[chatID] = createResp.RoomID
+		if chatType != "" {
+			user.PortalChatTypes[chatID] = chatType
+		}
 		if title != "" && title != fmt.Sprintf("MAX Chat %d", chatID) {
 			user.PortalTitles[chatID] = title
 		}
@@ -827,6 +833,7 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 		user.mu.Unlock()
 		user.SavePortal(chatID)
 		if isDirect {
+			uGhost := user.encryptedPortalGhost(ctx, chatID, 0, createResp.RoomID, false)
 			partnerUID := chatID
 			if user.MaxViewerID != 0 && chatID > 0 {
 				xorID := user.MaxViewerID ^ chatID
@@ -835,6 +842,9 @@ func createPortal(ctx context.Context, as *appservice.AppService, user *User, ch
 				}
 			}
 			ghostMXID := getGhostMXID(partnerUID)
+			if uGhost != nil {
+				ghostMXID = uGhost.UserID
+			}
 			ensureDirectRoomMapping(userMXID, ghostMXID, createResp.RoomID)
 		}
 	}

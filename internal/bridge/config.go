@@ -38,6 +38,7 @@ type MaxConfig struct {
 }
 
 type SyncConfig struct {
+	EncryptedGhosts        bool `yaml:"encrypted_ghosts,omitempty"`
 	GroupSenderLimit       *int `yaml:"group_sender_limit,omitempty"`
 	IsolateContacts        bool `yaml:"isolate_contacts,omitempty"`
 	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
@@ -236,6 +237,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.ManualPortals = false
 	cfg.Bridge.Encryption.Require = false
+	cfg.Sync.EncryptedGhosts = false
 	cfg.Sync.IsolateContacts = false
 	cfg.Sync.AutoCreateDMsOnMessage = false
 	cfg.Sync.TrackGhostUsage = false
@@ -265,6 +267,9 @@ func LoadConfig(path string) error {
 	}
 	if limit := cfg.Sync.GroupSenderLimit; limit != nil && (*limit < 0 || !cfg.Sync.ManualPortals) {
 		return fmt.Errorf("sync.group_sender_limit must be non-negative and requires sync.manual_portals: true")
+	}
+	if cfg.Sync.EncryptedGhosts && (!cfg.Sync.ManualPortals || !cfg.Sync.IsolateContacts || !cfg.Sync.TrackGhostUsage || !cfg.Bridge.Encryption.Require || cfg.Sync.GroupSenderLimit == nil) {
+		return fmt.Errorf("sync.encrypted_ghosts requires manual_portals, isolate_contacts, track_ghost_usage, an explicit group_sender_limit and bridge.encryption.require")
 	}
 	if cfg.Sync.IsolateContacts && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.isolate_contacts requires sync.manual_portals: true")

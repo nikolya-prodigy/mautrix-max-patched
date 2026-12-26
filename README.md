@@ -217,13 +217,14 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
+| `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption. |
 | `sync.group_sender_limit` | No | Optional quota of distinct sender ghosts per login and group. Reservations persist across reopening. Additional authors use labeled bot messages. Set 0 for bot only. Requires manual portals. |
 | `sync.track_ghost_usage` | No | Record contact, owner and room IDs for optional cleanup checks. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
 | `sync.create_dms` / `create_groups` / `create_channels` | No | Auto-create Matrix portals on login or create them selectively via `создать` |
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
 
-With `bridge.encryption.require`, use a private encrypted room with the bot. Group authors are labeled in bot messages and consume no sender quota. Plain messages and stickers from Matrix are ignored. Failed encryption or unexpected recipients block delivery without a plaintext retry. Attachments are encrypted before upload and separate video thumbnails are omitted. Room names, avatars and membership remain Matrix state. This protects the Matrix leg only. Device trust still follows `min_trust_level`. Test with Go 1.25 as in the Dockerfile. A two-client test with Go 1.27 and mautrix-go 0.29.0 failed to deliver session keys.
+With `bridge.encryption.require`, use a private encrypted room with the bot. With `sync.encrypted_ghosts` disabled, the bot labels group messages without using the sender quota. Plain messages and stickers from Matrix are ignored. Failed encryption or unexpected recipients block delivery without a plaintext retry. Attachments are encrypted before upload and separate video thumbnails are omitted. Room names, avatars and membership remain Matrix state. This protects the Matrix leg only. Device trust still follows `min_trust_level`. Test with Go 1.25 as in the Dockerfile. A two-client test with Go 1.27 and mautrix-go 0.29.0 failed to deliver session keys.
 
 ### CLI Flags & Environment Variables
 
@@ -279,6 +280,12 @@ sync:
 ```
 
 Only a live message from the other participant can open a DM. Login, history, reactions and outgoing messages do not trigger creation. Hidden DMs stay hidden until manually reopened. Ambiguous dialogs, known bots and Saved Messages require explicit selection.
+
+#### Encrypted ghost senders
+
+Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_portals`, `sync.isolate_contacts`, `sync.track_ghost_usage` and an explicit `sync.group_sender_limit`. Only linked DMs get a ghost on sync. Names and DM avatars are room-specific Matrix state visible to the homeserver. Clients may warn that a ghost message was encrypted by the bot device.
+
+Only new group messages reserve sender slots. The bot alerts the owner when the last slot is taken and labels overflow messages. In the control room use `Чаты` to find the group number, then `Лимит 5` for current usage, `Лимит 5 30` for 30 slots, `Лимит 5 все` for unlimited active authors, `Лимит 5 0` for bot only or `Лимит 5 сброс` for the YAML default. These commands do not import rosters or delete accounts.
 
 #### Call notifications
 

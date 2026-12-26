@@ -17,6 +17,9 @@ import (
 func handlePortalCommands(c *commandContext) bool {
 	ctx, u, client, evt, cmdClean := c.ctx, c.u, c.client, c.evt, c.cmdClean
 	switch {
+	case cmdClean == "лимит" || strings.HasPrefix(cmdClean, "лимит "):
+		sendEncryptedNotice(ctx, evt.RoomID, u.groupLimitCommand(ctx, evt.RoomID, cmdClean))
+		return true
 	case cmdClean == "да" || cmdClean == "yes" || cmdClean == "создать":
 		pending := getUserPendingSearch(u)
 		clearUserPendingSearch(u)

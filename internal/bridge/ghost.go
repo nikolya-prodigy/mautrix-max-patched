@@ -50,7 +50,7 @@ func sendEventWithRelayedMarker(ctx context.Context, intent *appservice.IntentAP
 	payload := withRelayedMarker(content)
 	addRelayAuthor(ctx, evtType, payload)
 	if AppConfig.Bridge.Encryption.Require {
-		return sendRequiredEvent(ctx, roomID, evtType, payload, ts)
+		return sendRequiredAs(ctx, intent, roomID, evtType, payload, ts)
 	}
 	if ts != 0 {
 		return intent.SendMassagedMessageEvent(ctx, roomID, evtType, payload, ts)

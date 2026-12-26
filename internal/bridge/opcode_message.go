@@ -1040,7 +1040,12 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 			var sendIntent *appservice.IntentAPI
 			if AppConfig.Bridge.Encryption.Require {
 				sendIntent = as.BotIntent()
-				if !isChannel && (isSelfSender || (chatID < 0 && senderID > 0)) {
+				if !isChannel && !isSelfSender && !isControl && senderID > 0 {
+					if ghost := u.encryptedPortalGhost(ctx, chatID, senderID, pRoomID, live); ghost != nil {
+						sendIntent = ghost
+					}
+				}
+				if sendIntent.UserID == as.BotMXID() && !isChannel && (isSelfSender || (chatID < 0 && senderID > 0)) {
 					ctx = relayAuthor(ctx, u, senderID, isSelfSender)
 				}
 			} else if isSelfSender && !isChannel {
