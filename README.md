@@ -287,6 +287,12 @@ Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_po
 
 Only new group messages reserve sender slots. The bot alerts the owner when the last slot is taken and labels overflow messages. In the control room use `Чаты` to find the group number, then `Лимит 5` for current usage, `Лимит 5 30` for 30 slots, `Лимит 5 все` for unlimited active authors, `Лимит 5 0` for bot only or `Лимит 5 сброс` for the YAML default. These commands do not import rosters or delete accounts.
 
+#### MAX bot buttons
+
+In a linked bot DM, tap a numbered reaction below a new menu, or reply to that message with `!Кнопка 2`. The bridge adds reactions for the first ten actions. Use replies for larger numbers. Tapping submits the action immediately. Removing a reaction does not undo it.
+
+The bridge supports `CALLBACK` buttons and web links. Use MAX for forwarded menus, mini apps and requests for contact or location data. Callback details stay in memory for up to 24 hours. Request a fresh menu after a restart or expiry. Check MAX before retrying an unconfirmed action.
+
 #### Call notifications
 
 Calls in linked chats are reported in their rooms. In manual mode, incoming or missed calls from unlinked DMs go to the existing control room. No room or ghost is created. Hidden chats and unlinked groups remain silent. Answer in MAX. Notifications depend on the events MAX sends to its web client and on your Matrix notification preferences.

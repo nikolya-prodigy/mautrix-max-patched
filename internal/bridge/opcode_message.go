@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/papaklim/mautrix-max/internal/cache"
 	maxgo "github.com/papaklim/mautrix-max/pkg/maxgo"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/appservice"
@@ -35,14 +34,6 @@ type rawAttachment struct {
 	LocLat        float64
 	LocLon        float64
 }
-
-type rawButton struct {
-	Text string
-	Type string
-	URL  string
-}
-
-var buttonMsgUpdated = cache.NewTTLCache[int64, bool](10000, 24*time.Hour)
 
 // Replayed history and pinned messages must never open new portals.
 func handleOpcodeMessage(ctx context.Context, u *User, pkt *maxgo.Packet) {
@@ -126,6 +117,7 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 	var locLat, locLon float64
 	var parsedAttaches []rawAttachment
 	var parsedButtons []rawButton
+	var menu *botMenu
 	var replyToMaxMsgID int64
 	var replyToText string
 	var replyToSenderID int64
@@ -588,28 +580,7 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 							}
 						}
 					} else if t == "INLINE_KEYBOARD" {
-						if kbMap, ok := attMap["keyboard"].(map[string]interface{}); ok {
-							if rows, ok := kbMap["buttons"].([]interface{}); ok {
-								for _, row := range rows {
-									if btnList, ok := row.([]interface{}); ok {
-										for _, b := range btnList {
-											if bMap, ok := b.(map[string]interface{}); ok {
-												bText := parseMaxString(bMap["text"])
-												bType := parseMaxString(bMap["type"])
-												bURL := parseMaxString(bMap["url"])
-												if bText != "" || bURL != "" {
-													parsedButtons = append(parsedButtons, rawButton{
-														Text: bText,
-														Type: bType,
-														URL:  bURL,
-													})
-												}
-											}
-										}
-									}
-								}
-							}
-						}
+						parsedButtons = append(parsedButtons, inlineButtons(attMap)...)
 					}
 				}
 			}
@@ -646,29 +617,12 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 		}
 
 		if len(parsedButtons) > 0 {
-			var btnHTMLs []string
-			for _, btn := range parsedButtons {
-				bURL := strings.TrimSpace(btn.URL)
-				bText := strings.TrimSpace(btn.Text)
-				if bURL != "" {
-					if !strings.HasPrefix(bURL, "http://") && !strings.HasPrefix(bURL, "https://") {
-						bURL = "https://" + bURL
-					}
-					if bText == "" {
-						bText = bURL
-					}
-					btnHTMLs = append(btnHTMLs, fmt.Sprintf("<a href=\"%s\"><b>%s</b></a>", html.EscapeString(bURL), html.EscapeString(bText)))
-				} else if bText != "" {
-					btnHTMLs = append(btnHTMLs, fmt.Sprintf("<i>[%s]</i>", html.EscapeString(bText)))
-				}
-			}
-			if len(btnHTMLs) > 0 {
-				btnBlock := strings.Join(btnHTMLs, "<br/>")
+			menu = u.buttonMenu(chatID, msgID, senderID, isForwarded)
+			if block := renderButtons(parsedButtons, menu); block != "" {
 				if text != "" {
-					text = text + "<br/><br/>" + btnBlock
-				} else {
-					text = btnBlock
+					text += "<br/><br/>"
 				}
+				text += block
 			}
 		}
 
@@ -731,6 +685,9 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 
 	if msgStatus == "REMOVED" || msgStatus == "DELETED" {
 		hasMedia := (fileID != 0 || imageURL != "" || isLocationMsg)
+		if room := u.GetPortalRoom(chatID); room != "" {
+			setBotMenu(ctx, menuKey{room, getEventIDForMaxMsgID(msgID, room)}, nil, live)
+		}
 		handleIncomingMessageDeletion(ctx, u, chatID, senderID, msgID, recvCID, text, hasMedia, updateTime)
 		return
 	}
@@ -948,12 +905,13 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 						shouldUpdate = true
 					}
 				} else if len(parsedButtons) > 0 {
-					if _, alreadyUpdated := buttonMsgUpdated.LoadOrStore(msgID, true); !alreadyUpdated {
-						shouldUpdate = true
-					}
+					shouldUpdate = true
 				}
 
 				if !shouldUpdate {
+					if menu != nil && live {
+						setBotMenu(ctx, menuKey{pRoomID, existingEvtID}, menu, false)
+					}
 					// Message already bridged and unmodified (echo/duplicate).
 					if len(embeddedReactions) > 0 && pRoomID != "" && !isChannel {
 						for _, item := range embeddedReactions {
@@ -984,6 +942,7 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 					return
 				}
 				isEdited = true
+				msgStatus = "EDITED"
 			}
 			lastEditedTexts.Store(msgID, text)
 
@@ -1145,6 +1104,17 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 					isChannel, sendIntent)
 			}
 
+			if menu != nil || isEdited {
+				root := getEventIDForMaxMsgID(msgID, pRoomID)
+				if root == "" {
+					root = deliveredEvtID
+				}
+				if deliveredEvtID != "" {
+					setBotMenu(ctx, menuKey{pRoomID, root}, menu, live)
+				} else if isEdited {
+					botMenus.Delete(menuKey{pRoomID, root})
+				}
+			}
 			if deliveredEvtID == "" && msgID != 0 {
 				deliveredEvtID = getEventIDForMaxMsgID(msgID, pRoomID)
 			}

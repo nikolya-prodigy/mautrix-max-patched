@@ -18,10 +18,11 @@ import (
 
 // Count observable Matrix side effects, including registration without a portal.
 type matrixRecorder struct {
-	mu            sync.Mutex
-	registrations []string
-	rooms         []string
-	messages      int
+	mu                    sync.Mutex
+	registrations         []string
+	rooms                 []string
+	messages              int
+	reactions, redactions int
 }
 
 func (m *matrixRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +42,12 @@ func (m *matrixRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		m.rooms = append(m.rooms, req.Alias)
 		fmt.Fprintf(w, `{"room_id":"!portal%d:example.test"}`, len(m.rooms))
+	case strings.Contains(r.URL.Path, "/send/m.reaction/"):
+		m.reactions++
+		fmt.Fprintf(w, `{"event_id":"$reaction%d"}`, m.reactions)
+	case strings.Contains(r.URL.Path, "/redact/"):
+		m.redactions++
+		fmt.Fprintf(w, `{"event_id":"$redaction%d"}`, m.redactions)
 	case strings.Contains(r.URL.Path, "/send/m.room.message/"):
 		m.messages++
 		fmt.Fprintf(w, `{"event_id":"$test%d"}`, m.messages)

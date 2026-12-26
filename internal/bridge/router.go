@@ -475,12 +475,18 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 			if reactionContent, ok := evt.Content.Parsed.(*event.ReactionEventContent); ok && reactionContent != nil {
 				targetEventID := reactionContent.RelatesTo.EventID
 				emojiKey := reactionContent.RelatesTo.Key
+				if reactionContent.RelatesTo.Type == event.RelAnnotation && handleButtonReaction(ctx, user, evt, targetChatID, targetEventID, emojiKey) {
+					return
+				}
 				handleOutgoingMatrixReaction(ctx, user, evt.RoomID, targetChatID, targetEventID, emojiKey, evt.ID)
 			} else if evt.Content.Raw != nil {
 				if relatesTo, ok := evt.Content.Raw["m.relates_to"].(map[string]interface{}); ok {
 					targetEvtIDStr, _ := relatesTo["event_id"].(string)
 					emojiKey, _ := relatesTo["key"].(string)
 					if targetEvtIDStr != "" && emojiKey != "" {
+						if relatesTo["rel_type"] == "m.annotation" && handleButtonReaction(ctx, user, evt, targetChatID, id.EventID(targetEvtIDStr), emojiKey) {
+							return
+						}
 						handleOutgoingMatrixReaction(ctx, user, evt.RoomID, targetChatID, id.EventID(targetEvtIDStr), emojiKey, evt.ID)
 					}
 				}
@@ -659,6 +665,10 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		user.mu.RLock()
 		isAuthed := user.IsAuthed
 		user.mu.RUnlock()
+
+		if handleButtonCommand(ctx, user, evt, targetChatID, body) {
+			return
+		}
 
 		// If the Matrix user is not logged in to MAX, redact the unsent portal message
 		// and notify them in their control DM.
