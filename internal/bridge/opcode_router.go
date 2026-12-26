@@ -158,7 +158,7 @@ func dispatchOpcode(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 		handleOpcodeChatDeleteOrLeave(ctx, u, pkt)
 
-	case pkt.Opcode == maxgo.OpcodeNotifIncomingCall || pkt.Opcode == 137:
+	case pkt.Opcode == maxgo.OpcodeNotifIncomingCall:
 		handleOpcodeIncomingCall(ctx, u, pkt)
 	}
 }

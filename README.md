@@ -93,7 +93,7 @@ It bridges direct messages, group chats, channels, Saved Messages, rich media, r
 | Room avatars with MAX badge | Yes | — | SHA-256 deduplication across rotating `?r=` CDN URLs |
 | End-to-End Encryption (Megolm/Olm) | Yes | Yes | MSC2409/MSC3202, SAS verification, cross-signing |
 | Contact & public channel discovery | Yes | — | Search by phone number or keyword |
-| Voice / video calls | No | No | Incoming MAX calls are reported as notices |
+| Voice / video calls | No | No | The bridge reports calls as messages. Answer in MAX |
 | Double-puppeting | No | No | Standard bot + ghost puppet model |
 
 > [!NOTE]
@@ -279,6 +279,10 @@ sync:
 ```
 
 Only a live message from the other participant can open a DM. Login, history, reactions and outgoing messages do not trigger creation. Hidden DMs stay hidden until manually reopened. Ambiguous dialogs, known bots and Saved Messages require explicit selection.
+
+#### Call notifications
+
+Calls in linked chats are reported in their rooms. In manual mode, incoming or missed calls from unlinked DMs go to the existing control room. No room or ghost is created. Hidden chats and unlinked groups remain silent. Answer in MAX. Notifications depend on the events MAX sends to its web client and on your Matrix notification preferences.
 
 ### 3. Command Reference
 

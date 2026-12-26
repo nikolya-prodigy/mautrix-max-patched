@@ -15,7 +15,7 @@ func (u *User) rememberServiceContact(uid int64, contact map[string]interface{})
 
 // Only live MAX notifications reach this check. Positive IDs alone are not
 // sufficient: MAX derives a dialog ID by XORing the two participant IDs.
-func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool {
+func (u *User) isNewIncomingDM(cid int64, payload map[string]interface{}) bool {
 	u.mu.RLock()
 	viewer, authed := u.MaxViewerID, u.IsAuthed
 	hidden, kind, last := u.PortalIgnored[cid], u.PortalChatTypes[cid], u.PortalLastMsgID[cid]
@@ -60,6 +60,14 @@ func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool
 	if parseMaxInt64(msg["updateTime"]) > sent {
 		return false
 	}
+	return true
+}
+
+func (u *User) canOpenIncomingDM(cid int64, payload map[string]interface{}) bool {
+	if !u.isNewIncomingDM(cid, payload) {
+		return false
+	}
+	msg, _ := payload["message"].(map[string]interface{})
 	text, _ := msg["text"].(string)
 	hasContent := text != ""
 	attaches, _ := msg["attaches"].([]interface{})

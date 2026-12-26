@@ -86,7 +86,14 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 		// Stop before profile resolution, media handling and control events.
 		if u.GetPortalRoom(chatID) == "" {
 			u.rememberUnbridgedChat(chatID)
-			if !live || !AppConfig.Sync.AutoCreateDMsOnMessage || !u.canOpenIncomingDM(chatID, payloadMap) {
+			if !live {
+				return
+			}
+			if call, ok := u.missedDMCall(chatID, payloadMap); ok {
+				u.notifyCall(ctx, call)
+				return
+			}
+			if !AppConfig.Sync.AutoCreateDMsOnMessage || !u.canOpenIncomingDM(chatID, payloadMap) {
 				return
 			}
 			if openIncomingDM(ctx, u, chatID) == "" {
@@ -500,27 +507,7 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 							registerActivePoll(chatID, msgID, pollID, senderID, "")
 						}
 					} else if t == "CALL" {
-						callType, _ := attMap["callType"].(string)
-						if callType == "" {
-							callType = "AUDIO"
-						}
-						hangupType, _ := attMap["hangupType"].(string)
-						durationSec := parseMaxInt64(attMap["duration"])
-
-						typeRu := "Аудио"
-						if strings.ToUpper(callType) == "VIDEO" {
-							typeRu = "Видео"
-						}
-
-						if hangupType == "CANCELED" || hangupType == "MISSED" || durationSec == 0 {
-							text = fmt.Sprintf("<b>Пропущенный вызов</b><br/>%s", typeRu)
-						} else {
-							durStr := fmt.Sprintf("%d сек", durationSec)
-							if durationSec >= 60 {
-								durStr = fmt.Sprintf("%d мин %d сек", durationSec/60, durationSec%60)
-							}
-							text = fmt.Sprintf("<b>Звонок</b><br/>%s (длительность: %s)", typeRu, durStr)
-						}
+						text = callSummary(attMap)
 					} else if t == "CONTROL" {
 						isControl = true
 						evName, _ := attMap["event"].(string)

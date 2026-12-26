@@ -3,123 +3,243 @@ package bridge
 import (
 	"context"
 	"fmt"
-	"log"
+	"maps"
+	"strings"
+	"time"
 
+	"github.com/papaklim/mautrix-max/internal/cache"
+	"github.com/papaklim/mautrix-max/pkg/maxgo"
+	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
-	maxgo "github.com/papaklim/mautrix-max/pkg/maxgo"
 )
 
-// handleOpcodeIncomingCall handles incoming call push notifications (Opcode 137).
-func handleOpcodeIncomingCall(ctx context.Context, u *User, pkt *maxgo.Packet) {
-	if u == nil {
-		return
-	}
-	payloadMap, ok := pkt.Payload.(map[string]interface{})
-	if !ok {
-		return
-	}
+type callNotice struct {
+	chat, caller  int64
+	key           string
+	video, missed bool
+}
 
-	sourceMap := payloadMap
-	if nestedCall, ok := payloadMap["call"].(map[string]interface{}); ok {
-		sourceMap = nestedCall
-	}
+type callNoticeKey struct {
+	owner        id.UserID
+	viewer, chat int64
+	key          string
+	missed       bool
+}
 
-	chatID := parseMaxInt64(sourceMap["chatId"])
-	if chatID == 0 {
-		chatID = parseMaxInt64(sourceMap["cid"])
-	}
+// MAX may repeat a push or send the same missed call as a message.
+var recentCalls = cache.NewTTLCache[callNoticeKey, bool](4096, 5*time.Minute)
 
-	callerID := parseMaxInt64(sourceMap["callerId"])
-	if callerID == 0 {
-		callerID = parseMaxInt64(sourceMap["userId"])
+func callKey(data map[string]any) string {
+	for _, field := range []string{"conversationId", "callId"} {
+		v := parseMaxString(data[field])
+		if n, ok := data[field].(*maxgo.MaxExtValue); ok && n != nil {
+			v = fmt.Sprint(n.Value)
+		}
+		if v != "" && v != "0" {
+			return v
+		}
 	}
-	if callerID == 0 {
-		callerID = parseMaxInt64(sourceMap["sender"])
-	}
+	return ""
+}
 
-	isVideo := false
-	if v, ok := sourceMap["video"].(bool); ok && v {
-		isVideo = true
-	} else if t, ok := sourceMap["type"].(string); ok && (t == "VIDEO" || t == "video") {
-		isVideo = true
-	}
+func isVideoCall(data map[string]any) bool {
+	return data["video"] == true || strings.EqualFold(parseMaxString(data["callType"]), "VIDEO") || strings.EqualFold(parseMaxString(data["type"]), "VIDEO")
+}
 
-	status, _ := sourceMap["status"].(string)
-	if status == "" {
-		status, _ = sourceMap["event"].(string)
-	}
-
-	myViewerID := u.MaxViewerID
-
-	// Ignore our own outgoing calls started from another client.
-	if myViewerID != 0 && callerID == myViewerID {
-		log.Printf("[Call Notice] Ignored outgoing call event from self (viewerID=%d)", myViewerID)
-		return
-	}
-
-	targetChatID := chatID
-	if targetChatID == 0 && myViewerID != 0 && callerID != 0 {
-		targetChatID = myViewerID ^ callerID
-	}
-
-	var roomID id.RoomID
-	if u != nil && targetChatID != 0 {
-		roomID = u.GetPortalRoom(targetChatID)
-	}
-	if roomID == "" && chatID != 0 && u != nil {
-		roomID = u.GetPortalRoom(chatID)
-	}
-
-	if AppConfig.Sync.ManualPortals && roomID == "" {
-		return
-	}
-
-	callerName := ""
-	if callerID != 0 {
-		callerName, _ = resolveContactProfileForUser(ctx, u, callerID)
-	}
-	if callerName == "" && u != nil && targetChatID != 0 {
-		callerName = u.GetPortalTitle(targetChatID)
-	}
-	if callerName == "" && callerID != 0 {
-		callerName = fmt.Sprintf("Пользователь #%d", callerID)
-	}
-	if callerName == "" {
-		callerName = "Собеседник"
-	}
-
-	callTypeStr := "аудиозвонок"
-	if isVideo {
-		callTypeStr = "видеозвонок"
-	}
-
-	var noticeHTML string
-	isDirect := (targetChatID > 0)
-
+func isMissedCall(status string) bool {
 	switch status {
-	case "MISSED", "MISSED_CALL", "CANCEL", "CANCELLED":
-		if isDirect {
-			noticeHTML = fmt.Sprintf("<b>Пропущенный %s в MAX</b>", callTypeStr)
-		} else {
-			noticeHTML = fmt.Sprintf("<b>Пропущенный %s в MAX</b><br/>От: <b>%s</b>", callTypeStr, callerName)
+	case "MISSED", "MISSED_CALL", "CANCEL", "CANCELED", "CANCELLED":
+		return true
+	}
+	return false
+}
+
+// A call may be nested inside a notification with routing metadata at the top level.
+func parseIncomingCall(pkt *maxgo.Packet) (callNotice, bool) {
+	if pkt == nil || pkt.Cmd != 0 {
+		return callNotice{}, false
+	}
+	data, ok := pkt.Payload.(map[string]any)
+	if !ok {
+		return callNotice{}, false
+	}
+	if data["outgoing"] == true {
+		return callNotice{}, false
+	}
+	if nested, ok := data["call"].(map[string]any); ok {
+		if nested["outgoing"] == true {
+			return callNotice{}, false
 		}
-	default:
-		if isDirect {
-			noticeHTML = fmt.Sprintf("<b>Входящий %s в MAX</b><br/><i>Ответьте в официальном приложении на смартфоне или web.max.ru.</i>", callTypeStr)
-		} else {
-			noticeHTML = fmt.Sprintf("<b>Входящий %s в MAX</b><br/>Звонит: <b>%s</b><br/><i>Ответьте в официальном приложении на смартфоне или web.max.ru.</i>", callTypeStr, callerName)
+		data = maps.Clone(data)
+		maps.Copy(data, nested)
+	}
+	c := callNotice{chat: parseMaxInt64(data["chatId"]), key: callKey(data), video: isVideoCall(data)}
+	if c.chat == 0 {
+		c.chat = parseMaxInt64(data["cid"])
+	}
+	if isGroupChatType(parseMaxString(data["chatType"])) || isGroupChatType(parseMaxString(data["type"])) {
+		if c.chat == 0 {
+			return callNotice{}, false
+		}
+		if c.chat > 0 {
+			c.chat = -c.chat
 		}
 	}
-
-	log.Printf("[Incoming Call] Caller='%s' (ID=%d), ChatID=%d, Video=%v, Status='%s', TargetRoom=%s",
-		callerName, callerID, targetChatID, isVideo, status, roomID)
-
-	if roomID != "" {
-		sendEncryptedNotice(ctx, roomID, noticeHTML)
-	} else {
-		// Fall back to the user's control room if no portal room exists yet.
-		if u != nil && u.GetControlRoom() != "" {
-			sendEncryptedNotice(ctx, u.GetControlRoom(), noticeHTML)
+	for _, k := range []string{"callerId", "userId", "sender"} {
+		c.caller = parseMaxInt64(data[k])
+		if c.caller != 0 {
+			break
 		}
 	}
+	status := strings.ToUpper(parseMaxString(data["hangupType"]))
+	if status == "" {
+		status = strings.ToUpper(parseMaxString(data["status"]))
+	}
+	if status == "" {
+		status = strings.ToUpper(parseMaxString(data["event"]))
+	}
+	c.missed = isMissedCall(status)
+	if !c.missed {
+		switch status {
+		case "", "START", "STARTED", "CALL_START", "INCOMING", "INCOMING_CALL", "RINGING", "INVITE":
+		default:
+			return callNotice{}, false
+		}
+	}
+	return c, c.caller > 0 || c.chat != 0
+}
+
+// Use only the receiving login's state. Never join a room, fetch participants
+// or look up a globally shared address book while handling a call.
+func (u *User) routeCall(c callNotice) (id.RoomID, string) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	viewer := u.MaxViewerID
+	if !u.IsAuthed || viewer <= 0 || c.caller == viewer || c.caller < 0 {
+		return "", ""
+	}
+	if c.chat == 0 && c.caller > 0 {
+		c.chat = viewer ^ c.caller
+	}
+	if c.chat == 0 || c.chat == viewer || u.PortalIgnored[c.chat] {
+		return "", ""
+	}
+	kind := u.PortalChatTypes[c.chat]
+	direct := c.chat > 0 && !isGroupChatType(kind)
+	room := u.PortalRooms[c.chat]
+	if direct {
+		if c.caller == 0 && kind == "" && room == "" {
+			return "", ""
+		}
+		peer := u.dialogPeer(c.chat, viewer)
+		if c.caller > 0 && c.caller != peer {
+			return "", ""
+		}
+		c.caller = peer
+	}
+	fallback := room == ""
+	if fallback {
+		if AppConfig.Sync.ManualPortals {
+			if !direct || (kind != "" && kind != "DIALOG") || c.caller == MaxSystemBotUserID {
+				return "", ""
+			}
+			if _, service := u.serviceContacts.Load(c.caller); service {
+				return "", ""
+			}
+		}
+		room = u.ControlRoomID
+		if room == "" {
+			return "", ""
+		}
+	}
+	if c.key != "" {
+		key := callNoticeKey{u.MXID, viewer, c.chat, c.key, c.missed}
+		if _, duplicate := recentCalls.LoadOrStore(key, true); duplicate {
+			return "", ""
+		}
+	}
+	kindLabel := "аудиозвонок"
+	if c.video {
+		kindLabel = "видеозвонок"
+	}
+	action := "Входящий"
+	if c.missed {
+		action = "Пропущенный"
+	}
+	body := fmt.Sprintf("%s %s в MAX", action, kindLabel)
+	if fallback || !direct {
+		name := u.privateContact(c.caller).name
+		if direct && missingChatTitle(name) {
+			name = u.PortalTitles[c.chat]
+		}
+		if missingChatTitle(name) && c.caller > 0 {
+			name = fmt.Sprintf("Пользователь %d", c.caller)
+		}
+		if name != "" {
+			body += "\nОт: " + strings.Join(strings.Fields(name), " ")
+		}
+	}
+	if !c.missed {
+		body += "\nОтветьте в приложении MAX или на web.max.ru."
+	}
+	return room, body
+}
+
+func (u *User) notifyCall(ctx context.Context, c callNotice) {
+	if room, body := u.routeCall(c); room != "" {
+		// m.text can trigger mobile notifications, unlike a bot notice.
+		sendE2EEEvent(ctx, room, event.MessageEventContent{MsgType: event.MsgText, Body: body})
+	}
+}
+
+func handleOpcodeIncomingCall(ctx context.Context, u *User, pkt *maxgo.Packet) {
+	if c, ok := parseIncomingCall(pkt); ok && u != nil {
+		u.notifyCall(ctx, c)
+	}
+}
+
+// Some clients deliver only the final CALL attachment. Only live, incoming
+// missed calls in unopened DMs should be forwarded to the control room.
+func (u *User) missedDMCall(cid int64, payload map[string]any) (callNotice, bool) {
+	msg, _ := payload["message"].(map[string]any)
+	items, _ := msg["attaches"].([]any)
+	for _, raw := range items {
+		att, _ := raw.(map[string]any)
+		if att["_type"] != "CALL" || !isMissedCall(strings.ToUpper(parseMaxString(att["hangupType"]))) {
+			continue
+		}
+		if !u.isNewIncomingDM(cid, payload) {
+			break
+		}
+		key := callKey(att)
+		if key == "" {
+			key = "message:" + parseMaxString(msg["id"])
+		}
+		return callNotice{chat: cid, caller: parseMaxInt64(msg["sender"]), key: key, video: isVideoCall(att), missed: true}, true
+	}
+	return callNotice{}, false
+}
+
+func callSummary(att map[string]any) string {
+	kind := "Аудио"
+	if isVideoCall(att) {
+		kind = "Видео"
+	}
+	duration := parseMaxInt64(att["duration"])
+	switch strings.ToUpper(parseMaxString(att["hangupType"])) {
+	case "REJECTED":
+		return "<b>Вызов отклонён</b><br/>" + kind
+	case "CANCEL", "CANCELED", "CANCELLED":
+		return "<b>Вызов отменён</b><br/>" + kind
+	case "MISSED", "MISSED_CALL":
+		return "<b>Пропущенный вызов</b><br/>" + kind
+	}
+	if duration <= 0 {
+		return "<b>Вызов завершён</b><br/>" + kind
+	}
+	dur := fmt.Sprintf("%d сек", duration)
+	if duration >= 60 {
+		dur = fmt.Sprintf("%d мин %d сек", duration/60, duration%60)
+	}
+	return fmt.Sprintf("<b>Звонок</b><br/>%s (длительность: %s)", kind, dur)
 }
