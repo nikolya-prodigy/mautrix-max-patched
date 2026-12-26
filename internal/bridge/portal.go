@@ -318,7 +318,12 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 
 	for cid, rid := range portalMap {
 		if rid != "" {
-			ensureUserModeratorInRoom(ctx, as, rid, userMXID)
+			// Channel write access is controlled by MAX. A reconnect must
+			// not turn a reader into a moderator.
+			kind := u.GetPortalChatType(cid)
+			if kind != "CHANNEL" && kind != "BROADCAST" && !isMaxSystemBotChatIDForUser(u, cid) {
+				ensureUserModeratorInRoom(ctx, as, rid, userMXID)
+			}
 			title := u.GetPortalTitle(cid)
 			if title == "" || strings.HasPrefix(title, "Пользователь ") || strings.HasPrefix(title, "Чат ") || strings.HasPrefix(title, "MAX Chat") {
 				continue

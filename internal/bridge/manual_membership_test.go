@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"maunium.net/go/mautrix/event"
@@ -97,5 +98,44 @@ func TestManualModeAvoidsSynapseAdminAccess(t *testing.T) {
 	AppConfig.Bridge.Database = "postgres://localhost/mautrix_max_db"
 	if getSynapseAdminToken() != "" || getSynapseDB() != nil {
 		t.Fatal("manual portals must not use Synapse admin credentials or its private tables")
+	}
+}
+
+func TestGrantPortalModerator(t *testing.T) {
+	const bot, owner = "@maxbot:example.test", "@alice:example.test"
+	for _, tc := range []struct {
+		name       string
+		version    id.RoomVersion
+		creator    id.UserID
+		additional []id.UserID
+		users      map[id.UserID]int
+		wantChange bool
+	}{
+		{"v12 creator", "12", bot, nil, nil, true},
+		{"v12 additional creator", "12", bot, []id.UserID{owner}, nil, false},
+		{"already moderator", "12", bot, nil, map[id.UserID]int{owner: 50}, false},
+		{"preserve admin", "12", bot, nil, map[id.UserID]int{owner: 100}, false},
+		{"v11 explicit bot", "11", bot, nil, map[id.UserID]int{bot: 100}, true},
+		{"v11 no authority", "11", bot, nil, nil, false},
+		{"unrelated room", "12", "@other:example.test", nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pl := &event.PowerLevelsEventContent{Users: tc.users, CreateEvent: &event.Event{
+				Sender: tc.creator, Content: event.Content{Parsed: &event.CreateEventContent{RoomVersion: tc.version, AdditionalCreators: tc.additional}},
+			}}
+			original := pl.Clone()
+			if grantPortalModerator(pl, bot, owner) != tc.wantChange {
+				t.Fatalf("unexpected change: %v", pl.Users)
+			}
+			if tc.wantChange {
+				original.SetUserLevel(owner, 50)
+			}
+			if !maps.Equal(pl.Users, original.Users) {
+				t.Fatalf("got %v, want %v", pl.Users, original.Users)
+			}
+			if grantPortalModerator(pl, bot, owner) {
+				t.Fatal("repeated update")
+			}
+		})
 	}
 }
