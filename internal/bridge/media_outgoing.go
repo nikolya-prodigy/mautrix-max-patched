@@ -319,7 +319,7 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 	roomID := evt.RoomID
 	evtID := evt.ID
 	replyTargetEventID := extractMatrixReplyTarget(evt)
-	voiceWave := matrixVoiceWave(evt)
+	isVoice, voiceWave := detectMatrixVoice(evt)
 
 	go func(targetUser *User, rID id.RoomID, chatID int64, mediaURI id.ContentURIString, fName string, enc *attachment.EncryptedFile, eventID id.EventID, replyEventID id.EventID) {
 		var replyToMaxMsgID int64
@@ -364,7 +364,7 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 				return
 			}
 		}
-		if voiceWave != nil {
+		if isVoice {
 			sendMatrixVoice(ctx, client, rID, eventID, chatID, replyToMaxMsgID, fileBytes, voiceWave)
 			return
 		}

@@ -11,18 +11,19 @@ import (
 	"maunium.net/go/mautrix/event"
 )
 
-func TestMatrixVoiceWave(t *testing.T) {
+func TestDetectMatrixVoice(t *testing.T) {
 	for _, tc := range []struct {
-		content string
-		voice   bool
+		content   string
+		wantVoice bool
+		wantWave  bool
 	}{
-		{`{"msgtype":"m.audio","body":"Voice message","org.matrix.msc3245.voice":{},"org.matrix.msc1767.audio":{"waveform":[0,1024]}}`, true},
-		{`{"msgtype":"m.audio","body":"recording.ogg","org.matrix.msc3245.voice":{}}`, true},
-		{`{"msgtype":"m.audio","body":"voice.m4a","org.matrix.msc3245.voice.v2":{}}`, true},
-		{`{"msgtype":"m.file","org.matrix.msc2516.voice":{}}`, true},
-		{`{"msgtype":"m.audio","body":"music.ogg","org.matrix.msc1767.audio":{"duration":10000}}`, false},
-		{`{"msgtype":"m.file","body":"voice.ogg"}`, false},
-		{`{"msgtype":"m.video","org.matrix.msc3245.voice":{}}`, false},
+		{`{"msgtype":"m.audio","body":"Voice message","org.matrix.msc3245.voice":{},"org.matrix.msc1767.audio":{"waveform":[0,1024]}}`, true, true},
+		{`{"msgtype":"m.audio","body":"recording.ogg","org.matrix.msc3245.voice":{}}`, true, false},
+		{`{"msgtype":"m.audio","body":"voice.m4a","org.matrix.msc3245.voice.v2":{}}`, true, false},
+		{`{"msgtype":"m.file","org.matrix.msc2516.voice":{}}`, true, false},
+		{`{"msgtype":"m.audio","body":"music.ogg","org.matrix.msc1767.audio":{"duration":10000}}`, false, false},
+		{`{"msgtype":"m.file","body":"voice.ogg"}`, false, false},
+		{`{"msgtype":"m.video","org.matrix.msc3245.voice":{}}`, false, false},
 	} {
 		var e event.Event
 		if err := json.Unmarshal([]byte(tc.content), &e.Content); err != nil {
@@ -31,9 +32,9 @@ func TestMatrixVoiceWave(t *testing.T) {
 		if err := e.Content.ParseRaw(event.EventMessage); err != nil {
 			t.Fatal(err)
 		}
-		wave := matrixVoiceWave(&e)
-		if (len(wave) == 80) != tc.voice {
-			t.Errorf("wrong voice detection for %s", tc.content)
+		isVoice, wave := detectMatrixVoice(&e)
+		if isVoice != tc.wantVoice || (len(wave) == 80) != tc.wantWave {
+			t.Errorf("detectMatrixVoice(%s) = (%v, len=%d), want (%v, wave=%v)", tc.content, isVoice, len(wave), tc.wantVoice, tc.wantWave)
 		}
 	}
 }
@@ -45,9 +46,9 @@ func TestVoiceWaveAmplitudeRange(t *testing.T) {
 		MSC3245Voice: &event.MSC3245Voice{},
 		MSC1767Audio: &event.MSC1767Audio{Waveform: []int{-10, 0, 512, 1024, 2048}},
 	}
-	wave := matrixVoiceWave(&e)
-	if len(wave) != 80 {
-		t.Fatalf("got %d bars", len(wave))
+	isVoice, wave := detectMatrixVoice(&e)
+	if !isVoice || len(wave) != 80 {
+		t.Fatalf("got isVoice=%v len=%d", isVoice, len(wave))
 	}
 	for i, value := range wave {
 		want := []byte{0, 0, 64, 127, 127}[i/16]
@@ -57,7 +58,7 @@ func TestVoiceWaveAmplitudeRange(t *testing.T) {
 	}
 }
 
-func TestEncodeMAXVoice(t *testing.T) {
+func TestEncodeMAXVoiceAndWaveformFallback(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("requires ffmpeg")
 	}
@@ -72,7 +73,7 @@ func TestEncodeMAXVoice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ogg, ms, err := encodeMAXVoice(t.Context(), data)
+			ogg, ms, wave, err := encodeMAXVoice(t.Context(), data, nil)
 			if err != nil || ms < 1450 || ms > 1600 {
 				t.Fatalf("duration %d, error %v", ms, err)
 			}
@@ -81,9 +82,21 @@ func TestEncodeMAXVoice(t *testing.T) {
 			if i < 0 || len(ogg) < i+16 || ogg[i+9] != 1 || !bytes.Equal(ogg[i+12:i+16], []byte{0x80, 0xbb, 0, 0}) {
 				t.Fatal("expected mono 48k Opus")
 			}
+			if len(wave) != 80 {
+				t.Fatalf("expected 80 waveform bars, got %d", len(wave))
+			}
+			nonZero := 0
+			for _, v := range wave {
+				if v > 0 {
+					nonZero++
+				}
+			}
+			if nonZero == 0 {
+				t.Fatal("expected computed waveform fallback to contain non-zero amplitudes")
+			}
 		})
 	}
-	if _, _, err := encodeMAXVoice(t.Context(), []byte("bad audio")); err == nil {
+	if _, _, _, err := encodeMAXVoice(t.Context(), []byte("bad audio"), nil); err == nil {
 		t.Fatal("accepted invalid recording")
 	}
 }

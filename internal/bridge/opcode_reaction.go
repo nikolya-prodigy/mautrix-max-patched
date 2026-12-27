@@ -105,25 +105,12 @@ func handleOpcodeReaction(ctx context.Context, u *User, pkt *maxgo.Packet) {
 			}
 		}
 
-		pRoomID := getOrCreatePortalRoom(ctx, as, u, chatID, getContactTitleForUser(u, chatID), cType, "")
-		if pRoomID == "" && AppConfig.Sync.ManualPortals {
+		// A reaction is passive. Never create or discover a portal for it.
+		pRoomID := u.GetPortalRoom(chatID)
+		if pRoomID == "" {
 			return
 		}
-		if pRoomID == "" && u != nil {
-			pRoomID = u.GetPortalRoom(chatID)
-		}
-		if pRoomID == "" {
-			pRoomID = getRoomIDForMaxMsgID(msgID)
-		}
-
 		targetEvtID := getEventIDForMaxMsgID(msgID, pRoomID)
-		if targetEvtID == "" && !AppConfig.Sync.ManualPortals {
-			targetEvtID = getEventIDForMaxMsgID(msgID)
-			if pRoomID == "" {
-				pRoomID = getRoomIDForMaxMsgID(msgID)
-			}
-		}
-
 		if targetEvtID != "" {
 			var reactorUID int64
 			for _, k := range []string{"userId", "senderId", "sender", "fromId", "from", "actorId"} {

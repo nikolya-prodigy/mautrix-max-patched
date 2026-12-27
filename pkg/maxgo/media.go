@@ -480,7 +480,7 @@ func (c *Client) RequestVideoUploadURL(ctx context.Context) (int64, string, stri
 	return c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "video", map[string]interface{}{"count": 1})
 }
 
-// RequestFileUploadURL requests upload credentials for a regular file or audio attachment (Opcode 87).
+// RequestFileUploadURL requests upload credentials for a regular file attachment (Opcode 87).
 func (c *Client) RequestFileUploadURL(ctx context.Context) (int64, string, string, error) {
 	return c.requestUploadItem(ctx, OpcodeGetFileUploadURL, "fileId", "file", map[string]interface{}{"count": 1})
 }

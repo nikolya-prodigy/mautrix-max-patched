@@ -365,30 +365,6 @@ func processIncomingMAXFile(ctx context.Context, rID id.RoomID, fID int64, mID i
 				}
 			}
 
-			var thumbMXC id.ContentURIString
-			var thumbInfo *event.FileInfo
-			if tURL != "" && !AppConfig.Bridge.Encryption.Require {
-				tReq, _ := http.NewRequestWithContext(ctx, "GET", tURL, nil)
-				tReq.Header.Set("User-Agent", maxgo.DefaultUA)
-				tResp, tErr := http.DefaultClient.Do(tReq)
-				if tErr == nil && tResp.StatusCode == 200 {
-					defer tResp.Body.Close()
-					tData, tErr := io.ReadAll(tResp.Body)
-					if tErr == nil && len(tData) > 0 {
-						tUpload, tErr := as.BotIntent().UploadBytes(ctx, tData, "image/jpeg")
-						if tErr == nil && tUpload != nil {
-							thumbMXC = tUpload.ContentURI.CUString()
-							thumbInfo = &event.FileInfo{
-								Width:    width,
-								Height:   height,
-								MimeType: "image/jpeg",
-								Size:     len(tData),
-							}
-						}
-					}
-				}
-			}
-
 			mediaURL, encryptedFile, err := uploadRelayMedia(ctx, fileData, mimeType)
 			if err == nil {
 				if fSize == 0 {
@@ -460,14 +436,17 @@ func processIncomingMAXFile(ctx context.Context, rID id.RoomID, fID int64, mID i
 					FileName: fName,
 					URL:      mediaURL, File: encryptedFile,
 					Info: &event.FileInfo{
-						Size:          fSize,
-						MimeType:      mimeType,
-						Width:         width,
-						Height:        height,
-						Duration:      duration,
-						ThumbnailURL:  thumbMXC,
-						ThumbnailInfo: thumbInfo,
+						Size:     fSize,
+						MimeType: mimeType,
+						Width:    width,
+						Height:   height,
+						Duration: duration,
 					},
+				}
+				if msgType == event.MsgVideo {
+					addMediaThumbnail(ctx, fileContent.Info, tURL, fileData)
+				} else if tURL != "" {
+					addMediaThumbnail(ctx, fileContent.Info, tURL, nil)
 				}
 				if postText != "" {
 					fileContent.Body = stripHTMLTags(postText)

@@ -91,16 +91,23 @@ func handleOpcodeSMSVerify(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 // handleOpcodeAuth handles successful MAX authentication responses (Opcode 19/224).
 func handleOpcodeAuth(ctx context.Context, u *User, pkt *maxgo.Packet) {
+	pendingContactUIDs, ok := handleOpcodeAuthPayload(ctx, u, pkt)
+	if ok && u != nil {
+		go u.RunPostAuthSync(context.Background(), pendingContactUIDs)
+	}
+}
+
+func handleOpcodeAuthPayload(ctx context.Context, u *User, pkt *maxgo.Packet) ([]int64, bool) {
 	isAuthOpcode := pkt.Opcode == maxgo.OpcodeAuth || pkt.Opcode == 224
 	isLoginTokenResp := pkt.Opcode == maxgo.OpcodeLoginToken
 
 	if !(isAuthOpcode || isLoginTokenResp) || pkt.Cmd != 1 {
-		return
+		return nil, false
 	}
 
 	payloadMap, ok := pkt.Payload.(map[string]interface{})
 	if !ok {
-		return
+		return nil, false
 	}
 
 	// Resolve the viewer before deriving DM peers from the login snapshot.
@@ -161,9 +168,7 @@ func handleOpcodeAuth(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		}
 	}
 	log.Printf("[MAX SESSION ONLINE!] Fully connected to MAX! (Opcode=%d)", pkt.Opcode)
-	if u != nil {
-		go u.RunPostAuthSync(context.Background(), pendingContactUIDs)
-	}
+	return pendingContactUIDs, true
 }
 
 func formatGroupParticipantsTitle(chatMap map[string]interface{}, myViewerID int64) string {
@@ -248,21 +253,12 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 			}
 			if name != "" {
 				contactNames.Store(uid, name)
-				if AppConfig.Sync.useLazyGhosts() {
-					if avatarURL != "" {
-						ghostAvatars.Store(uid, avatarURL)
-					}
-					continue
+				if globalDB != nil {
+					_ = globalDB.SaveContact(uid, name, avatarURL)
 				}
-				log.Printf("[Auth Contact] userID=%d", uid)
-				go func(userID int64, displayName, avatar string) {
-					bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					defer cancel()
-					ghost := getGhostIntent(bgCtx, userID)
-					if ghost != nil {
-						syncGhostProfile(bgCtx, ghost, userID, displayName, avatar)
-					}
-				}(uid, name, avatarURL)
+			}
+			if avatarURL != "" {
+				ghostAvatars.Store(uid, avatarURL)
 			}
 		}
 	}
@@ -318,7 +314,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 
 			participants, _ := chatMap["participants"].(map[string]interface{})
 			skipMembers := AppConfig.Sync.useLazyGhosts() && (cid < 0 || isGroupChatType(rawChatType) || len(participants) > 2)
-			resolveMembers := !AppConfig.Sync.ManualPortals || user.GetPortalRoom(cid) != ""
+			resolveMembers := (!AppConfig.Sync.ManualPortals && !isGroupOrChannel) || user.GetPortalRoom(cid) != ""
 			if title == "" && isGroupOrChannel && !skipMembers {
 				title = formatGroupParticipantsTitle(chatMap, myViewerID)
 			}
@@ -490,7 +486,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 					} else {
 						shouldCreate = AppConfig.Sync.CreateGroups
 					}
-					
+
 					if shouldCreate && !AppConfig.Sync.ManualPortals {
 						log.Printf("[AuthPayload] Creating portal for group chatID=%d type=%q", cid, chatType)
 						if chatType == "" {
@@ -572,7 +568,7 @@ func processAuthPayload(ctx context.Context, as *appservice.AppService, user *Us
 						seenPendingUIDs[partnerID] = true
 						pendingContactUIDs = append(pendingContactUIDs, partnerID)
 					}
-					
+
 					var hasRoom bool
 					if user != nil {
 						hasRoom = user.GetPortalRoom(cid) != ""

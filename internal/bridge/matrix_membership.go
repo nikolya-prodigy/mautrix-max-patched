@@ -259,38 +259,17 @@ func handleMatrixMembership(ctx context.Context, evt *event.Event) bool {
 					_ = user.SaveToDB()
 
 					if hasChat {
-						log.Printf("[User Left Portal Room] User %s left portal room %s (ChatID=%d). Leaving in MAX and purging...", evt.Sender, evt.RoomID, targetChatID)
+						log.Printf("[User Left Portal Room] User %s left portal room %s (ChatID=%d). Hiding room locally in Matrix (MAX conversation preserved).", evt.Sender, evt.RoomID, targetChatID)
 						user.mu.Lock()
 						user.PortalIgnored[targetChatID] = true
+						user.PortalRooms[targetChatID] = ""
+						delete(user.PortalLastEvent, targetChatID)
 						user.mu.Unlock()
 						user.SavePortal(targetChatID)
 
-						go func(targetUser *User, rID id.RoomID, cID int64) {
-							if targetUser != nil && targetUser.MaxClient != nil && targetUser.MaxClient.IsConnected() {
-								client := targetUser.MaxClient
-								if cID < 0 {
-									err := client.LeaveChat(context.Background(), cID)
-									if err != nil {
-										log.Printf("[Matrix -> MAX Leave ERROR] Failed to leave group %d: %v", cID, err)
-									} else {
-										log.Printf("[Matrix -> MAX Leave SUCCESS] Left group %d in MAX", cID)
-									}
-								} else if cID > 0 {
-									err := client.DeleteChat(context.Background(), cID)
-									if err != nil {
-										log.Printf("[Matrix -> MAX DeleteChat ERROR] Failed to delete chat %d: %v", cID, err)
-									} else {
-										log.Printf("[Matrix -> MAX DeleteChat SUCCESS] Deleted chat %d in MAX", cID)
-									}
-								}
-							} else {
-								log.Printf("[Matrix -> MAX Leave] Target user client is offline, skipping MAX LeaveChat/DeleteChat")
-							}
+						go func(rID id.RoomID, cID int64) {
 							cleanSinglePortalRoom(context.Background(), rID, cID, true)
-							if targetUser != nil {
-								targetUser.DeletePortal(cID)
-							}
-						}(user, evt.RoomID, targetChatID)
+						}(evt.RoomID, targetChatID)
 						return true
 					}
 					return true

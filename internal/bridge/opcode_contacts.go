@@ -258,7 +258,7 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		go func(userID int64, name, avURL string, contactIsBot bool) {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			ghost := passiveGhost(bgCtx, userID)
+			ghost := cachedGhost(userID)
 			if ghost != nil {
 				syncGhostProfile(bgCtx, ghost, userID, name, avURL)
 			}
@@ -427,7 +427,7 @@ func handleOpcodeContactUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) 
 	go func(userID int64, name, avURL string) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		ghost := passiveGhost(bgCtx, userID)
+		ghost := cachedGhost(userID)
 		if ghost != nil {
 			syncGhostProfile(bgCtx, ghost, userID, name, avURL)
 		}
@@ -694,4 +694,3 @@ func handleOpcodeChatUpdate(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 	processChatUpdate(ctx, u, chatMap)
 }
-

@@ -125,7 +125,7 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 	var msgTime int64
 	var updateTime int64
 	var isEdited bool
-	var isControlNew, isControl bool
+	var isControl bool
 	var controlAddedUIDs []int64
 	var controlRemovedUIDs []int64
 
@@ -504,10 +504,6 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 						isControl = true
 						evName, _ := attMap["event"].(string)
 						cTitle, _ := attMap["title"].(string)
-						if evName == "new" || evName == "add" {
-							isControlNew = true
-						}
-
 						var targetUIDs []int64
 						if uList, ok := attMap["userIds"].([]interface{}); ok {
 							for _, uVal := range uList {
@@ -815,16 +811,15 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 			return
 		}
 
-		// Reuse existing portal room or auto-create one for new incoming dialogs/groups (unless ignored).
-		// Public channels obey the CreateChannels setting.
+		// Reuse existing portal room or auto-create one for new incoming dialogs (unless ignored).
+		// Channels and groups obey CreateChannels / CreateGroups settings.
 		pRoomID := existingRoomID
 		if pRoomID == "" {
 			shouldAutoCreate := true
-			if cType == "CHANNEL" && !AppConfig.Sync.CreateChannels {
+			if (cType == "CHANNEL" || cType == "BROADCAST") && !AppConfig.Sync.CreateChannels {
 				shouldAutoCreate = false
-			}
-			if isControlNew {
-				shouldAutoCreate = true
+			} else if (cType == "GROUP" || cType == "CHAT" || (chatID < 0 && !isChannel)) && !AppConfig.Sync.CreateGroups {
+				shouldAutoCreate = false
 			}
 			if isSavedMessagesChatIDForUser(u, chatID) {
 				shouldAutoCreate = true

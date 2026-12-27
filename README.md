@@ -259,7 +259,7 @@ With `bridge.encryption.require`, use a private encrypted room with the bot. Wit
 
 ### 2. Working with Chats & Portals
 
-The `sync.create_*` switches control initial sync. A new message or reaction can still open a room when those switches are off. For manual selection, set `sync.manual_portals: true` and send `чаты` to list your chats.
+When `sync.create_groups` and `sync.create_channels` are off, messages in unlinked groups and channels do not create rooms. Reactions never open rooms. Leaving a portal in Matrix preserves the conversation in MAX. For manual selection, set `sync.manual_portals: true` and send `чаты` to list your chats.
 
 Manual mode keeps chat metadata for the list and skips messages, reactions and history for unlinked chats, including Saved Messages. Existing links remain active. Explicit commands to open a DM, join a group or subscribe to a channel can also link rooms.
 
@@ -298,6 +298,8 @@ The bridge supports `CALLBACK` buttons and web links. Use MAX for forwarded menu
 Calls in linked chats are reported in their rooms. In manual mode, incoming or missed calls from unlinked DMs go to the existing control room. No room or ghost is created. Hidden chats and unlinked groups remain silent. Answer in MAX. Notifications depend on the events MAX sends to its web client and on your Matrix notification preferences.
 
 ### 3. Command Reference
+
+Command verbs are case-insensitive (e.g., `Чаты`, `чаты`, and `ЧАТЫ` all work), while argument case (passwords, names, invite links) is preserved.
 
 #### Control Room Commands (DM with `@maxbot`)
 

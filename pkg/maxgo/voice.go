@@ -23,6 +23,9 @@ type VoiceUpload struct {
 func (c *Client) UploadVoice(ctx context.Context, ogg []byte) (VoiceUpload, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	if len(ogg) == 0 {
+		return VoiceUpload{}, errors.New("voice upload data is empty")
+	}
 	audioID, token, url, err := c.requestUploadItem(ctx, OpcodeGetVideoUploadURL, "videoId", "voice", map[string]interface{}{
 		"count": 1, "type": 2, "uploaderType": 1,
 	})
