@@ -551,7 +551,7 @@ func handleAdminCommands(c *commandContext) bool {
 • <code>создать 1, 3, 5</code> — по нескольким номерам
 • <code>создать 1-4</code> — по диапазону номеров
 • <code>создать работа</code> — по названию чата (или его части)`
-		sendEncryptedNotice(ctx, evt.RoomID, helpHTML)
+		sendEncryptedNotice(ctx, evt.RoomID, helpHTML+sourceNotice(sourceRevision))
 		return true
 
 	case strings.EqualFold(cmdClean, "помощь админ"):
@@ -569,7 +569,7 @@ func handleAdminCommands(c *commandContext) bool {
 • <code>обновить-аватары</code> — принудительно обновить аватары
 • <code>очистить-все</code> — мягкая очистка всех чатов
 • <code>удалить-все</code> — полное удаление всех чатов`
-		sendEncryptedNotice(ctx, evt.RoomID, helpHTML)
+		sendEncryptedNotice(ctx, evt.RoomID, helpHTML+sourceNotice(sourceRevision))
 		return true
 
 	}

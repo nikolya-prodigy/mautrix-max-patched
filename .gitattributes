@@ -1,0 +1,2 @@
+# The Ansible build uses git archive and deliberately excludes the .git directory.
+internal/bridge/source.go export-subst

@@ -118,7 +118,7 @@ func handleMatrixMembership(ctx context.Context, evt *event.Event) bool {
 						"<b>3. Безопасность:</b><br/>" +
 						"• <code>верификация</code> — подтвердить ключи устройства вручную"
 				}
-				sendEncryptedNotice(ctx, evt.RoomID, welcomeHTML)
+				sendEncryptedNotice(ctx, evt.RoomID, welcomeHTML+sourceNotice(sourceRevision))
 
 				if isRoomEncrypted(ctx, evt.RoomID) {
 					go func(rID id.RoomID, uID id.UserID) {

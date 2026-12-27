@@ -17,13 +17,15 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
+ARG SOURCE_REVISION
+
 # BuildKit mounts only source directories. Keep source and compiler cache
 # out of the committed build layers.
 RUN --mount=type=bind,source=cmd,target=/build/cmd \
     --mount=type=bind,source=internal,target=/build/internal \
     --mount=type=bind,source=pkg,target=/build/pkg \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/mautrix-max ./cmd/mautrix-max \
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w ${SOURCE_REVISION:+-X github.com/papaklim/mautrix-max/internal/bridge.sourceRevision=$SOURCE_REVISION}" -o /out/mautrix-max ./cmd/mautrix-max \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/max-cleanup ./cmd/max-cleanup
 
 # --- Stage 2: Runtime Container ---

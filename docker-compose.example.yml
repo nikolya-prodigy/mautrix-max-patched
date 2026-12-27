@@ -15,12 +15,9 @@ services:
       retries: 5
 
   mautrix-max:
-    # Prebuilt multi-arch image (linux/amd64, linux/arm64) from GitHub Container Registry
-    image: ghcr.io/papaklim/mautrix-max:latest
-    # Or build locally instead:
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
+    # Build this checkout with the command in README.md before starting Compose.
+    image: localhost/mautrix-max-patched:local
+    pull_policy: never
     container_name: mautrix_max_bridge
     restart: unless-stopped
     depends_on:

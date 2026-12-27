@@ -2,18 +2,41 @@
   <img src="docs/assets/logo.png" alt="Логотип mautrix-max" width="112" height="112" />
 </p>
 
-<h1 align="center">mautrix-max</h1>
+<h1 align="center">mautrix-max-patched</h1>
 
 <p align="center">
   <a href="README.md">English</a> | <b>Русский</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/papaklim/mautrix-max/actions/workflows/ci.yml"><img src="https://github.com/papaklim/mautrix-max/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.25+">
   <img src="https://img.shields.io/badge/Matrix-AppService%20%7C%20MSC2409%20%7C%20MSC3202-000000?logo=matrix" alt="Matrix E2EE">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
 </p>
+
+**Независимый форк [mautrix-max](https://github.com/papaklim/mautrix-max) для многопользовательских серверов Matrix.** Поддержка форка — [@nikolya-prodigy](https://github.com/nikolya-prodigy).
+
+Спасибо [@papaklim](https://github.com/papaklim) за оригинальный мост, исследование протокола MAX и библиотеку [maxgo](https://github.com/papaklim/mautrix-max/tree/main/pkg/maxgo). Благодаря этой работе мы можем выбирать, какие чаты открывать в Matrix и для каких участников создавать отдельные аккаунты.
+
+В форк включены изменения оригинала вплоть до коммита [`19d41dd`](https://github.com/papaklim/mautrix-max/commit/19d41dda5482ff14b2474adbec2372ed7e4c6fd1). Изменения внесены 27 декабря 2026 года.
+
+[История изменений форка](CHANGELOG.md) · [Как обновлять форк](docs/upstream-sync.ru.md) · [Лицензия AGPL-3.0](LICENSE)
+
+## Возможности форка
+
+Например, можно войти в MAX без импорта всех диалогов. Мост откроет комнату при первом входящем личном сообщении. Для групп и каналов запросите список командой `Чаты` и откройте нужную комнату командой `Создать 5`, где 5 — номер чата.
+
+| Задача | Как это работает |
+|---|---|
+| Выбирать комнаты | `sync.manual_portals` включает ручной выбор. Для входящих личных сообщений добавьте `sync.auto_create_dms_on_message`. |
+| Разделять контакты | `sync.isolate_contacts` хранит имена и фотографии отдельно для каждого подключения. |
+| Ограничить число аккаунтов | [Отдельные отправители](#отдельные-отправители-и-лимит-группы) появляются по мере активности. При лимите 20 бот предупредит о последнем занятом месте и подпишет сообщения остальных авторов. |
+| Проверять общие аккаунты | [Утилита max-cleanup](#проверка-неиспользуемых-аккаунтов-max) проверяет связи с другими пользователями перед деактивацией одного аккаунта. |
+| Использовать [кнопки ботов](#кнопки-ботов-max) | Выберите реакцию с цифрой или ответьте на меню командой `!Кнопка 2`. |
+
+Параметры и условия включения описаны в [справочнике конфигурации](#справочник-конфигурации).
+
+## Как устроен мост
 
 Многопользовательский мост **Matrix <-> MAX** на языке Go, построенный на [mautrix-go](https://github.com/mautrix/go) и собственной реализации бинарного WebSocket-протокола MAX (`pkg/maxgo`).
 
@@ -109,21 +132,19 @@
 
 ## Быстрый старт (Docker Compose)
 
-### 1. Загрузка готового образа (или локальная сборка)
+### 1. Сборка форка
 
-Готовые multi-arch образы (`linux/amd64`, `linux/arm64`) публикуются в GitHub Container Registry:
-
-```bash
-docker pull ghcr.io/papaklim/mautrix-max:latest
-```
-
-Либо соберите образ локально из исходников:
+Соберите образ из чистой копии рабочей ветки. Хеш коммита нужен для ссылки на исходники в справке бота.
 
 ```bash
-git clone https://github.com/papaklim/mautrix-max.git
-cd mautrix-max
-docker build -t ghcr.io/papaklim/mautrix-max:latest .
+git clone --branch patch/manual-portals https://github.com/nikolya-prodigy/mautrix-max-patched.git
+cd mautrix-max-patched
+docker build --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t localhost/mautrix-max-patched:local .
 ```
+
+При развёртывании через Ansible можно закрепить полный хеш коммита и собрать образ из `git archive <коммит>`. Git подставит хеш для ссылки в боте. Роль Ansible находится за пределами этого репозитория.
+
+Сборка без хеша ведёт на рабочую ветку. Если вы меняли исходники, опубликуйте свою версию и укажите её адрес в [сообщении бота](internal/bridge/source.go).
 
 ### 2. Настройка и генерация `registration.yaml`
 
@@ -135,15 +156,17 @@ cp config.example.yaml data/config.yaml
 # Отредактируйте data/config.yaml
 ```
 
-Сгенерируйте файл регистрации для Synapse (отсутствующие `as_token`, `hs_token` и `bridge.encryption.passphrase` будут автоматически созданы через `crypto/rand` и сохранены в `data/config.yaml`):
-
-```bash
-docker run --rm -v "$(pwd)/data:/data" ghcr.io/papaklim/mautrix-max:latest \
-  -g -c /data/config.yaml -r /data/registration.yaml
-```
+Замените `change_me` в строке подключения и в [примере Compose](docker-compose.example.yml) одним и тем же паролем. Проверьте адреса Synapse и моста. Имена контейнеров из примера должны разрешаться в общей сети Docker.
 
 > [!IMPORTANT]
 > Контейнер работает от непривилегированного пользователя `mautrix` (UID/GID `1000`). Убедитесь, что каталог `./data` на хосте доступен на запись для UID `1000` (`chown -R 1000:1000 ./data`).
+
+Сгенерируйте файл регистрации для Synapse (отсутствующие `as_token`, `hs_token` и `bridge.encryption.passphrase` будут автоматически созданы через `crypto/rand` и сохранены в `data/config.yaml`):
+
+```bash
+docker run --rm -v "$(pwd)/data:/data" localhost/mautrix-max-patched:local \
+  -g -c /data/config.yaml -r /data/registration.yaml
+```
 
 ### 3. Подключение AppService в Synapse
 
@@ -163,7 +186,7 @@ app_service_config_files:
 ```bash
 cp docker-compose.example.yml docker-compose.yml
 docker compose up -d
-docker compose logs -f mautrix-max
+docker compose ps mautrix-max
 ```
 
 ---
@@ -178,7 +201,7 @@ sudo apt-get install -y libolm-dev gcc g++ ffmpeg chromium
 brew install olm ffmpeg
 
 # Сборка бинарника (на macOS укажите CGO_CFLAGS/CGO_LDFLAGS к Homebrew libolm)
-CGO_ENABLED=1 go build -o mautrix-max ./cmd/mautrix-max
+CGO_ENABLED=1 go build -ldflags="-X github.com/papaklim/mautrix-max/internal/bridge.sourceRevision=$(git rev-parse HEAD)" -o mautrix-max ./cmd/mautrix-max
 
 # Генерация registration.yaml и запуск
 ./mautrix-max -g -c config.yaml -r registration.yaml
@@ -242,8 +265,6 @@ CGO_ENABLED=1 go build -o mautrix-max ./cmd/mautrix-max
 | — | `LOG_LEVEL` | Переопределить `logging.level` (`debug`, `info`, `warn`, `error`) |
 
 ---
-
-Для разработчиков доступна [инструкция по синхронизации форка](docs/upstream-sync.ru.md).
 
 ## Руководство пользователя и команды бота
 
