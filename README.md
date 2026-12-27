@@ -318,6 +318,8 @@ The bridge supports `CALLBACK` buttons and web links. Use MAX for forwarded menu
 
 #### Call notifications
 
+This branch includes an [opt-in DM decline command and a local audio experiment (Russian)](docs/calls.ru.md). The command is disabled by default. Calls still require MAX.
+
 Calls in linked chats are reported in their rooms. In manual mode, incoming or missed calls from unlinked DMs go to the existing control room. No room or ghost is created. Hidden chats and unlinked groups remain silent. Answer in MAX. Notifications depend on the events MAX sends to its web client and on your Matrix notification preferences.
 
 ### 3. Command Reference
