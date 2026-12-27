@@ -68,22 +68,12 @@ func newEndpoint(t *testing.T, pt uint8) *endpoint {
 // Exchange SDP in memory. Gather host candidates only on loopback.
 func connect(t *testing.T, ctx context.Context, a, b *endpoint) {
 	t.Helper()
-	pass := func(from, to *endpoint, sdp webrtc.SessionDescription) {
-		done := webrtc.GatheringCompletePromise(from.pc)
-		check(t, from.pc.SetLocalDescription(sdp))
-		select {
-		case <-done:
-		case <-ctx.Done():
-			t.Fatal("ICE gathering timed out")
-		}
-		check(t, to.pc.SetRemoteDescription(*from.pc.LocalDescription()))
-	}
 	offer, err := a.pc.CreateOffer(nil)
 	check(t, err)
-	pass(a, b, offer)
+	exchange(t, ctx, a, b, offer)
 	answer, err := b.pc.CreateAnswer(nil)
 	check(t, err)
-	pass(b, a, answer)
+	exchange(t, ctx, b, a, answer)
 	for _, e := range []*endpoint{a, b} {
 		select {
 		case <-e.ready:
