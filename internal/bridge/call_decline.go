@@ -1,0 +1,169 @@
+package bridge
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/papaklim/mautrix-max/internal/cache"
+	"github.com/papaklim/mautrix-max/pkg/maxgo"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+// A terminal event can race or precede the ringing push on another goroutine.
+type closedCallKey struct {
+	owner        id.UserID
+	viewer       int64
+	conversation string
+}
+
+var closedCalls = cache.NewTTLCache[closedCallKey, bool](256, 2*time.Minute)
+
+const callReplyWindow = 30 * time.Second
+
+func recentCallTime(raw any) bool {
+	if raw == nil {
+		return true
+	}
+	stamp := parseMaxInt64(raw)
+	if stamp < 1e12 {
+		stamp *= 1000
+	}
+	age := time.Since(time.UnixMilli(stamp))
+	return age >= -5*time.Second && age < callReplyWindow
+}
+
+// One short-lived action per login. All mutable fields are protected by u.mu.
+// There is intentionally no lookup by caller name, chat number or "last call".
+type pendingCall struct {
+	conversation string
+	viewer, peer int64
+	client       *maxgo.Client
+	room         id.RoomID
+	notice       id.EventID
+	ctx          context.Context
+	cancel       context.CancelFunc
+	decline      func(context.Context) error
+	claimed      bool
+}
+
+func (u *User) callDeclineEnabled() bool {
+	return u != nil && u.MXID != "" && AppConfig.MAX.ExperimentalCallDeclineFor == string(u.MXID) &&
+		AppConfig.Bridge.Encryption.Require && AppConfig.Sync.ManualPortals
+}
+
+func (u *User) callRoomMatchesLocked(p *pendingCall) bool {
+	if !u.IsAuthed || p.client == nil || p.client != u.MaxClient || p.viewer != u.MaxViewerID ||
+		p.peer <= 0 || p.peer == p.viewer || p.peer == MaxSystemBotUserID || p.room == "" {
+		return false
+	}
+	cid := p.viewer ^ p.peer
+	if _, service := u.serviceContacts.Load(p.peer); service || u.PortalIgnored[cid] || u.dialogPeer(cid, p.viewer) != p.peer {
+		return false
+	}
+	if typ := u.PortalChatTypes[cid]; typ != "" && typ != "DIALOG" {
+		return false
+	}
+	room := u.PortalRooms[cid]
+	if room == "" {
+		room = u.ControlRoomID
+	}
+	return p.room == room
+}
+
+func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
+	if c.conversation == "" || c.missed || c.chat != 0 || !u.callDeclineEnabled() {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p := &pendingCall{conversation: c.conversation, viewer: u.MaxViewerID, client: u.MaxClient, room: room, peer: c.caller}
+	if _, closed := closedCalls.Load(closedCallKey{u.MXID, p.viewer, strings.ToLower(p.conversation)}); closed || !u.callRoomMatchesLocked(p) {
+		return nil
+	}
+	p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
+	if p.decline == nil {
+		return nil
+	}
+	u.clearPendingCallLocked()
+	p.ctx, p.cancel = context.WithTimeout(context.Background(), callReplyWindow)
+	u.pendingCall = p
+	context.AfterFunc(p.ctx, func() { u.finishCall(p) })
+	return p
+}
+
+func (u *User) clearPendingCallLocked() {
+	if p := u.pendingCall; p != nil {
+		u.pendingCall = nil
+		p.cancel()
+	}
+}
+
+func (u *User) finishCall(p *pendingCall) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.pendingCall == p {
+		u.clearPendingCallLocked()
+	}
+}
+
+func (u *User) bindCall(p *pendingCall, notice id.EventID) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.pendingCall == p {
+		p.notice = notice
+	}
+}
+
+func (u *User) endCallFromData(data map[string]any) {
+	conversation, _ := data["conversationId"].(string)
+	if !u.callDeclineEnabled() || !maxgo.IsCallConversationID(conversation) {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	closedCalls.Store(closedCallKey{u.MXID, u.MaxViewerID, strings.ToLower(conversation)}, true)
+	if p := u.pendingCall; p != nil && strings.EqualFold(p.conversation, conversation) {
+		u.clearPendingCallLocked()
+	}
+}
+
+func (u *User) claimCall(evt *event.Event) *pendingCall {
+	if !u.callDeclineEnabled() || evt.Sender != u.MXID || !evt.Mautrix.WasEncrypted || evt.Type != event.EventMessage {
+		return nil
+	}
+	msg := evt.Content.AsMessage()
+	if msg.MsgType != event.MsgText || msg.NewContent != nil || evt.Content.Raw["m.new_content"] != nil ||
+		msg.RelatesTo == nil || msg.RelatesTo.Type == event.RelReplace || msg.RelatesTo.InReplyTo == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p := u.pendingCall
+	if p == nil || p.claimed || p.ctx.Err() != nil || p.room != evt.RoomID || p.notice == "" ||
+		p.notice != msg.RelatesTo.InReplyTo.EventID || !u.callRoomMatchesLocked(p) {
+		return nil
+	}
+	p.claimed = true
+	return p
+}
+
+func handleCallDecline(ctx context.Context, u *User, evt *event.Event, body string) bool {
+	if !u.callDeclineEnabled() || !strings.EqualFold(cleanMatrixReplyBody(strings.TrimSpace(body)), "!отклонить") {
+		return false
+	}
+	p := u.claimCall(evt)
+	if p == nil {
+		sendEncryptedNotice(ctx, evt.RoomID, "Ответьте на уведомление об активном личном звонке в течение 30 секунд.")
+		return true
+	}
+	err := p.decline(p.ctx)
+	u.finishCall(p)
+	if err != nil {
+		sendEncryptedNotice(ctx, evt.RoomID, "Не удалось подтвердить отклонение звонка. Проверьте вызов в MAX.")
+	} else {
+		sendEncryptedNotice(ctx, evt.RoomID, "MAX принял запрос на отклонение звонка.")
+	}
+	return true
+}

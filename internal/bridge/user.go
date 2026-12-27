@@ -63,7 +63,8 @@ type User struct {
 	SpaceRoomID   id.RoomID
 	IsAuthed      bool
 
-	MaxClient *maxgo.Client
+	MaxClient   *maxgo.Client
+	pendingCall *pendingCall
 
 	// In-memory portal caches
 	PortalRooms         map[int64]id.RoomID
@@ -456,6 +457,7 @@ func (u *User) StartClient(ctx context.Context) error {
 		}
 		log.Printf("[User %s] Closing existing offline/reconnecting client before starting new one...", u.MXID)
 		_ = u.MaxClient.Close()
+		u.clearPendingCallLocked()
 		u.MaxClient = nil
 	}
 
@@ -657,6 +659,7 @@ func (u *User) StopClient() {
 	defer u.mu.Unlock()
 	if u.MaxClient != nil {
 		u.MaxClient.Close()
+		u.clearPendingCallLocked()
 		u.MaxClient = nil
 	}
 }

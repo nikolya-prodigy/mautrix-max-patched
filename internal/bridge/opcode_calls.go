@@ -17,6 +17,7 @@ type callNotice struct {
 	chat, caller  int64
 	key           string
 	video, missed bool
+	conversation  string
 }
 
 type callNoticeKey struct {
@@ -106,6 +107,15 @@ func parseIncomingCall(pkt *maxgo.Packet) (callNotice, bool) {
 			return callNotice{}, false
 		}
 	}
+	// Only the documented direct-call push can enable a remote action.
+	// Older notifications with a numeric callId remain informational.
+	conversation, _ := data["conversationId"].(string)
+	if !c.missed && c.chat == 0 && c.caller > 0 && recentCallTime(data["time"]) && parseMaxString(data["chatId"]) == "0" &&
+		parseMaxInt64(data["callerId"]) == c.caller && maxgo.IsCallConversationID(conversation) &&
+		(data["type"] == "AUDIO" || data["type"] == "VIDEO") {
+		c.conversation = conversation
+		c.key = strings.ToLower(conversation)
+	}
 	return c, c.caller > 0 || c.chat != 0
 }
 
@@ -188,12 +198,34 @@ func (u *User) routeCall(c callNotice) (id.RoomID, string) {
 func (u *User) notifyCall(ctx context.Context, c callNotice) {
 	if room, body := u.routeCall(c); room != "" {
 		// m.text can trigger mobile notifications, unlike a bot notice.
-		sendE2EEEvent(ctx, room, event.MessageEventContent{MsgType: event.MsgText, Body: body})
+		content := event.MessageEventContent{MsgType: event.MsgText, Body: body}
+		if offer := u.offerCallDecline(c, room); offer != nil {
+			content.Body += "\nЧтобы отклонить звонок, ответьте на это сообщение командой !Отклонить в течение 30 секунд."
+			resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)
+			if err != nil || resp == nil || resp.EventID == "" {
+				u.finishCall(offer)
+			} else {
+				u.bindCall(offer, resp.EventID)
+			}
+			return
+		}
+		sendE2EEEvent(ctx, room, content)
 	}
 }
 
 func handleOpcodeIncomingCall(ctx context.Context, u *User, pkt *maxgo.Packet) {
-	if c, ok := parseIncomingCall(pkt); ok && u != nil {
+	if u == nil || pkt == nil || pkt.Cmd != 0 {
+		return
+	}
+	c, ok := parseIncomingCall(pkt)
+	if !ok || c.missed {
+		data, _ := pkt.Payload.(map[string]any)
+		u.endCallFromData(data)
+		if nested, _ := data["call"].(map[string]any); nested != nil {
+			u.endCallFromData(nested)
+		}
+	}
+	if ok {
 		u.notifyCall(ctx, c)
 	}
 }

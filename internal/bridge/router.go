@@ -556,6 +556,10 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		body = strings.TrimPrefix(body, "* ")
 	}
 
+	if handleCallDecline(ctx, user, evt, body) {
+		return
+	}
+
 	// Handle Matrix location (m.location or geo:lat,lon)
 	if hasChat && handleOutgoingMatrixLocation(ctx, user, evt, targetChatID, body) {
 		return

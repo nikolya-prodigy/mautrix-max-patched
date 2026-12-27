@@ -32,9 +32,10 @@ type AppserviceConfig struct {
 }
 
 type MaxConfig struct {
-	WSURL      string `yaml:"ws_url"`
-	AppKey     string `yaml:"app_key"`
-	AppVersion string `yaml:"app_version,omitempty"`
+	ExperimentalCallDeclineFor string `yaml:"experimental_call_decline_for,omitempty"`
+	WSURL                      string `yaml:"ws_url"`
+	AppKey                     string `yaml:"app_key"`
+	AppVersion                 string `yaml:"app_version,omitempty"`
 }
 
 type SyncConfig struct {
@@ -114,6 +115,12 @@ func (c *Config) Validate() error {
 func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) error {
 	if c == nil {
 		return fmt.Errorf("config is nil")
+	}
+
+	if user := c.MAX.ExperimentalCallDeclineFor; user != "" {
+		if local, server, err := id.UserID(user).Parse(); err != nil || local == "" || server == "" || !c.Bridge.Encryption.Require || !c.Sync.ManualPortals {
+			return fmt.Errorf("max.experimental_call_decline_for requires one Matrix user ID, bridge.encryption.require and sync.manual_portals")
+		}
 	}
 
 	hsURL := strings.TrimSpace(os.Getenv("HOMESERVER_URL"))

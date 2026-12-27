@@ -49,6 +49,15 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 	if !ok {
 		return
 	}
+	if live {
+		msg, _ := payloadMap["message"].(map[string]any)
+		items, _ := msg["attaches"].([]any)
+		for _, raw := range items {
+			if att, ok := raw.(map[string]any); ok && att["_type"] == "CALL" {
+				u.endCallFromData(att)
+			}
+		}
+	}
 	chatID := parseMaxInt64(payloadMap["chatId"])
 	if AppConfig.Sync.ManualPortals && chatID == 0 {
 		chatID = extractPacketChatID(pkt)
