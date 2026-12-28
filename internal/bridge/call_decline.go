@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -50,6 +51,7 @@ type pendingCall struct {
 
 func (u *User) callDeclineEnabled() bool {
 	return u != nil && u.MXID != "" && AppConfig.MAX.ExperimentalCallDeclineFor == string(u.MXID) &&
+		(AppConfig.MAX.CallProbeFor == "" || time.Now().Before(AppConfig.MAX.CallProbeUntil)) &&
 		AppConfig.Bridge.Encryption.Require && AppConfig.Sync.ManualPortals
 }
 
@@ -150,8 +152,12 @@ func (u *User) claimCall(evt *event.Event) *pendingCall {
 }
 
 func handleCallDecline(ctx context.Context, u *User, evt *event.Event, body string) bool {
-	if !u.callDeclineEnabled() || !strings.EqualFold(cleanMatrixReplyBody(strings.TrimSpace(body)), "!отклонить") {
+	if u == nil || u.MXID == "" || AppConfig.MAX.ExperimentalCallDeclineFor != string(u.MXID) || !strings.EqualFold(cleanMatrixReplyBody(strings.TrimSpace(body)), "!отклонить") {
 		return false
+	}
+	if !u.callDeclineEnabled() {
+		sendEncryptedNotice(ctx, evt.RoomID, "Отклонение вызовов выключено. Используйте MAX.")
+		return true
 	}
 	p := u.claimCall(evt)
 	if p == nil {
@@ -159,6 +165,9 @@ func handleCallDecline(ctx context.Context, u *User, evt *event.Event, body stri
 		return true
 	}
 	err := p.decline(p.ctx)
+	if u.callProbeEnabled() {
+		log.Printf("[CallProbe] decline_ack=%t", err == nil)
+	}
 	u.finishCall(p)
 	if err != nil {
 		sendEncryptedNotice(ctx, evt.RoomID, "Не удалось подтвердить отклонение звонка. Проверьте вызов в MAX.")

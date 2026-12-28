@@ -50,6 +50,10 @@ max:
   # Empty disables it. Requires manual_portals and encryption.require.
   # Reply !Отклонить to the encrypted call notice within 30 seconds.
   experimental_call_decline_for: ""
+  # Optional short test for one owner. Only field presence and status go to logs.
+  # Use an absolute UTC deadline. It also stops declines when both are enabled.
+  # call_probe_for: "@alice:example.org"
+  # call_probe_until: "2026-01-01T00:00:00Z"
   ws_url: "wss://api.oneme.ru/websocket"
   app_key: ""
   # Optional client version override (defaults to pkg/maxgo.DefaultAppVersion)

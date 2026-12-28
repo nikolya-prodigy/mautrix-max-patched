@@ -218,6 +218,7 @@ func handleOpcodeIncomingCall(ctx context.Context, u *User, pkt *maxgo.Packet) {
 		return
 	}
 	c, ok := parseIncomingCall(pkt)
+	u.probeIncomingCall(pkt, c, ok)
 	if !ok || c.missed {
 		data, _ := pkt.Payload.(map[string]any)
 		u.endCallFromData(data)

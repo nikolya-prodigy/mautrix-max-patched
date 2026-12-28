@@ -32,10 +32,12 @@ type AppserviceConfig struct {
 }
 
 type MaxConfig struct {
-	ExperimentalCallDeclineFor string `yaml:"experimental_call_decline_for,omitempty"`
-	WSURL                      string `yaml:"ws_url"`
-	AppKey                     string `yaml:"app_key"`
-	AppVersion                 string `yaml:"app_version,omitempty"`
+	CallProbeFor               string    `yaml:"call_probe_for,omitempty"`
+	CallProbeUntil             time.Time `yaml:"call_probe_until,omitempty"`
+	ExperimentalCallDeclineFor string    `yaml:"experimental_call_decline_for,omitempty"`
+	WSURL                      string    `yaml:"ws_url"`
+	AppKey                     string    `yaml:"app_key"`
+	AppVersion                 string    `yaml:"app_version,omitempty"`
 }
 
 type SyncConfig struct {
@@ -117,6 +119,14 @@ func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) erro
 		return fmt.Errorf("config is nil")
 	}
 
+	if user := c.MAX.CallProbeFor; user != "" {
+		local, server, err := id.UserID(user).Parse()
+		if err != nil || local == "" || server == "" || c.MAX.CallProbeUntil.IsZero() ||
+			!c.Bridge.Encryption.Require || !c.Sync.ManualPortals ||
+			(c.MAX.ExperimentalCallDeclineFor != "" && c.MAX.ExperimentalCallDeclineFor != user) {
+			return fmt.Errorf("max.call_probe_for requires a single matching owner, call_probe_until, encryption.require and manual_portals")
+		}
+	}
 	if user := c.MAX.ExperimentalCallDeclineFor; user != "" {
 		if local, server, err := id.UserID(user).Parse(); err != nil || local == "" || server == "" || !c.Bridge.Encryption.Require || !c.Sync.ManualPortals {
 			return fmt.Errorf("max.experimental_call_decline_for requires one Matrix user ID, bridge.encryption.require and sync.manual_portals")
