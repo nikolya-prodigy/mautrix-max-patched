@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/papaklim/mautrix-max/internal/logging"
 	"github.com/rs/zerolog"
@@ -246,6 +247,9 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 
 	zlog := logging.Setup(b.Config.Logging.Level, b.Config.Logging.Format)
 	b.Logger = zlog
+	if AppConfig.MAX.CallProbeFor != "" && time.Now().Before(AppConfig.MAX.CallProbeUntil) {
+		callProbeLog.Print("enabled=true")
+	}
 	isDebugMode = zlog.GetLevel() <= zerolog.DebugLevel
 	b.BotClient.Log = zlog
 	machLog := zlog.With().Str("component", "crypto").Logger()

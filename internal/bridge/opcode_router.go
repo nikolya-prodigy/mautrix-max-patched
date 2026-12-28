@@ -161,6 +161,9 @@ func dispatchOpcode(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	case pkt.Opcode == 165 && pkt.Cmd == 0 && u != nil:
 		data, _ := pkt.Payload.(map[string]any)
 		items, _ := data["callHistoryItems"].([]any)
+		if u.callProbeEnabled() {
+			callProbeLog.Printf("push=165 history=%t", len(items) > 0)
+		}
 		for _, raw := range items {
 			item, _ := raw.(map[string]any)
 			u.endCallFromData(item)

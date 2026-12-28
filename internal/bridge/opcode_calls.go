@@ -196,20 +196,35 @@ func (u *User) routeCall(c callNotice) (id.RoomID, string) {
 }
 
 func (u *User) notifyCall(ctx context.Context, c callNotice) {
-	if room, body := u.routeCall(c); room != "" {
-		// m.text can trigger mobile notifications, unlike a bot notice.
-		content := event.MessageEventContent{MsgType: event.MsgText, Body: body}
-		if offer := u.offerCallDecline(c, room); offer != nil {
-			content.Body += "\nЧтобы отклонить звонок, ответьте на это сообщение командой !Отклонить в течение 30 секунд."
-			resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)
-			if err != nil || resp == nil || resp.EventID == "" {
-				u.finishCall(offer)
-			} else {
-				u.bindCall(offer, resp.EventID)
-			}
-			return
-		}
+	room, body := u.routeCall(c)
+	probe := u.callProbeEnabled()
+	if probe {
+		callProbeLog.Printf("routed=%t control=%t missed=%t", room != "", room != "" && room == u.GetControlRoom(), c.missed)
+	}
+	if room == "" {
+		return
+	}
+	// m.text can trigger mobile notifications, unlike a bot notice.
+	content := event.MessageEventContent{MsgType: event.MsgText, Body: body}
+	offer := u.offerCallDecline(c, room)
+	if offer == nil && !probe {
 		sendE2EEEvent(ctx, room, content)
+		return
+	}
+	if offer != nil {
+		content.Body += "\nЧтобы отклонить звонок, ответьте на это сообщение командой !Отклонить в течение 30 секунд."
+	}
+	resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)
+	sent := err == nil && resp != nil && resp.EventID != ""
+	if probe {
+		callProbeLog.Printf("sent=%t actionable=%t", sent, offer != nil)
+	}
+	if offer != nil {
+		if sent {
+			u.bindCall(offer, resp.EventID)
+		} else {
+			u.finishCall(offer)
+		}
 	}
 }
 

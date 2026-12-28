@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
@@ -166,7 +165,7 @@ func handleCallDecline(ctx context.Context, u *User, evt *event.Event, body stri
 	}
 	err := p.decline(p.ctx)
 	if u.callProbeEnabled() {
-		log.Printf("[CallProbe] decline_ack=%t", err == nil)
+		callProbeLog.Printf("decline_ack=%t", err == nil)
 	}
 	u.finishCall(p)
 	if err != nil {

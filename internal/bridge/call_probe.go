@@ -4,10 +4,15 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"time"
 
 	"github.com/papaklim/mautrix-max/pkg/maxgo"
 )
+
+// A short, explicitly configured probe must work on warn-only deployments.
+// Keep normal bridge logging unchanged. Only fixed labels and booleans go here.
+var callProbeLog = log.New(os.Stderr, "[CallProbe] ", 0)
 
 func (u *User) callProbeEnabled() bool {
 	return u != nil && u.MXID != "" && string(u.MXID) == AppConfig.MAX.CallProbeFor &&
@@ -47,7 +52,9 @@ func (u *User) probeIncomingCall(pkt *maxgo.Packet, c callNotice, parsed bool) {
 	}
 	allowed := u.IsAuthed && u.MaxViewerID > 0 && !u.PortalIgnored[chat] && !isGroupChatType(u.PortalChatTypes[chat])
 	u.mu.RUnlock()
-	if allowed {
-		log.Print("[CallProbe] " + callProbeSummary(data, parsed, c.conversation != ""))
+	if !allowed {
+		callProbeLog.Print("push=137 filtered=true")
+		return
 	}
+	callProbeLog.Print(callProbeSummary(data, parsed, c.conversation != ""))
 }

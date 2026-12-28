@@ -54,6 +54,9 @@ func handleMaxMessage(ctx context.Context, u *User, pkt *maxgo.Packet, live bool
 		items, _ := msg["attaches"].([]any)
 		for _, raw := range items {
 			if att, ok := raw.(map[string]any); ok && att["_type"] == "CALL" {
+				if u.callProbeEnabled() && parseMaxInt64(payloadMap["chatId"]) >= 0 {
+					callProbeLog.Printf("push=128 attachment=true uuid=%t", maxgo.IsCallConversationID(callKey(att)))
+				}
 				u.endCallFromData(att)
 			}
 		}
