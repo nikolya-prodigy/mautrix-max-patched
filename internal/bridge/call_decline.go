@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,12 +74,56 @@ func (u *User) callRoomMatchesLocked(p *pendingCall) bool {
 	return p.room == room
 }
 
+// Do not mistake a malformed group id for a missing DM id. When MAX
+// omits both fields require a real signaling configuration as well.
+func validCallChat(data map[string]any, chat int64) bool {
+	if chat < 0 {
+		return false
+	}
+	seen := false
+	for _, field := range []string{"chatId", "cid"} {
+		value, ok := data[field]
+		if !ok || value == nil {
+			continue
+		}
+		seen = true
+		var n int64
+		switch v := value.(type) {
+		case *maxgo.MaxExtValue:
+			if v == nil {
+				return false
+			}
+			n = v.Value
+		case maxgo.MaxExtValue:
+			n = v.Value
+		default:
+			var err error
+			n, err = strconv.ParseInt(parseMaxString(value), 10, 64)
+			if err != nil {
+				return false
+			}
+		}
+		if n != 0 && n != chat {
+			return false
+		}
+	}
+	if seen {
+		return true
+	}
+	vcp, _ := data["vcp"].(string)
+	shape, err := inspectVCP(vcp)
+	return err == nil && shape.signaling && shape.token
+}
+
 func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
-	if c.conversation == "" || c.missed || c.chat != 0 || !u.callDeclineEnabled() {
+	if c.conversation == "" || c.missed || c.chat < 0 || !u.callDeclineEnabled() {
 		return nil
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if c.chat != 0 && c.chat != u.MaxViewerID^c.caller {
+		return nil
+	}
 	p := &pendingCall{conversation: c.conversation, viewer: u.MaxViewerID, client: u.MaxClient, room: room, peer: c.caller}
 	if _, closed := closedCalls.Load(closedCallKey{u.MXID, p.viewer, strings.ToLower(p.conversation)}); closed || !u.callRoomMatchesLocked(p) {
 		return nil

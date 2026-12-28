@@ -57,7 +57,7 @@ func TestCallProbePrivacy(t *testing.T) {
 	raw := syntheticVCP(t, map[string]any{"tkn": "secret", "wse": "wss://example.invalid", "trne": "turn:example.invalid", "stne": "stun:example.invalid"})
 	data := map[string]any{"type": "AUDIO", "chatId": int64(0), "callerId": int64(4523123), "conversationId": dmConversation, "vcp": raw}
 	got := callProbeSummary(data, true, true)
-	const expected = "push=137 parsed=true direct=true uuid=true caller=true audio=true vcp=true text=true lz4_json=true signaling=true token=true stun=true turn=true eligible=true"
+	const expected = "push=137 parsed=true has_chat=true zero_chat=true fresh=true uuid=true caller=true audio=true vcp=true text=true lz4_json=true signaling=true token=true stun=true turn=true eligible=true"
 	if got != expected {
 		t.Fatal("unexpected telemetry")
 	}

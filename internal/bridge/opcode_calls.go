@@ -107,10 +107,10 @@ func parseIncomingCall(pkt *maxgo.Packet) (callNotice, bool) {
 			return callNotice{}, false
 		}
 	}
-	// Only the documented direct-call push can enable a remote action.
-	// Older notifications with a numeric callId remain informational.
+	// The web push may omit chatId, encode zero as an extension, or
+	// supply the DM id. The owner-specific check happens before binding.
 	conversation, _ := data["conversationId"].(string)
-	if !c.missed && c.chat == 0 && c.caller > 0 && recentCallTime(data["time"]) && parseMaxString(data["chatId"]) == "0" &&
+	if !c.missed && c.caller > 0 && recentCallTime(data["time"]) && validCallChat(data, c.chat) &&
 		parseMaxInt64(data["callerId"]) == c.caller && maxgo.IsCallConversationID(conversation) &&
 		(data["type"] == "AUDIO" || data["type"] == "VIDEO") {
 		c.conversation = conversation

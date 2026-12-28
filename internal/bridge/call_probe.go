@@ -25,8 +25,8 @@ func callProbeSummary(data map[string]any, parsed, actionable bool) string {
 	raw, _ := data["vcp"].(string)
 	shape, err := inspectVCP(raw)
 	uuid, _ := data["conversationId"].(string)
-	return fmt.Sprintf("push=137 parsed=%t direct=%t uuid=%t caller=%t audio=%t vcp=%t text=%t lz4_json=%t signaling=%t token=%t stun=%t turn=%t eligible=%t",
-		parsed, parseMaxString(data["chatId"]) == "0", maxgo.IsCallConversationID(uuid), parseMaxInt64(data["callerId"]) > 0,
+	return fmt.Sprintf("push=137 parsed=%t has_chat=%t zero_chat=%t fresh=%t uuid=%t caller=%t audio=%t vcp=%t text=%t lz4_json=%t signaling=%t token=%t stun=%t turn=%t eligible=%t",
+		parsed, data["chatId"] != nil, data["chatId"] != nil && parseMaxInt64(data["chatId"]) == 0, recentCallTime(data["time"]), maxgo.IsCallConversationID(uuid), parseMaxInt64(data["callerId"]) > 0,
 		data["type"] == "AUDIO", data["vcp"] != nil, raw != "", err == nil, shape.signaling, shape.token, shape.stun, shape.turn, actionable)
 }
 

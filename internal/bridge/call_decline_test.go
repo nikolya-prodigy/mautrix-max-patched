@@ -210,3 +210,28 @@ func TestCallDeclineConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestWebCallDMVariants(t *testing.T) {
+	u, evt := setupDeclineTest(t)
+	vcp := syntheticVCP(t, map[string]any{"tkn": "fake", "wse": "wss://example.invalid"})
+	for _, tc := range []struct {
+		id    any
+		valid bool
+	}{
+		{nil, true}, {maxgo.NewMaxID(0), true}, {maxgo.NewMaxID(7100), true}, {int64(7100), true},
+		{int64(777), false}, {int64(-7100), false}, {"bad", false}, {"7100x", false},
+	} {
+		data := map[string]any{"conversationId": dmConversation, "callerId": int64(7101), "type": "AUDIO", "vcp": vcp}
+		if tc.id != nil {
+			data["chatId"] = tc.id
+		}
+		c, ok := parseIncomingCall(&maxgo.Packet{Opcode: 137, Payload: data})
+		p := u.offerCallDecline(c, evt.RoomID)
+		if (ok && p != nil) != tc.valid {
+			t.Errorf("unexpected offer for %v", tc.id)
+		}
+		if p != nil {
+			u.finishCall(p)
+		}
+	}
+}
