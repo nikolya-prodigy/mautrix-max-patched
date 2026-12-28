@@ -171,7 +171,11 @@ func (u *User) endCallFromData(data map[string]any) {
 	defer u.mu.Unlock()
 	closedCalls.Store(closedCallKey{u.MXID, u.MaxViewerID, strings.ToLower(conversation)}, true)
 	if p := u.pendingCall; p != nil && strings.EqualFold(p.conversation, conversation) {
+		active := !p.claimed && p.ctx.Err() == nil
 		u.clearPendingCallLocked()
+		if u.callProbeEnabled() {
+			callProbeLog.Printf("remote_end=true cancelled_active=%t", active)
+		}
 	}
 }
 
