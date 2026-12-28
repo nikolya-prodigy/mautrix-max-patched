@@ -205,7 +205,7 @@ func handleCallDecline(ctx context.Context, u *User, evt *event.Event, body stri
 	}
 	p := u.claimCall(evt)
 	if p == nil {
-		sendEncryptedNotice(ctx, evt.RoomID, "Ответьте на уведомление об активном личном звонке в течение 30 секунд.")
+		sendEncryptedNotice(ctx, evt.RoomID, "Не удалось определить активный вызов. В течение 30 секунд после начала звонка выберите «Ответить» на уведомлении о нём и отправьте\n!Отклонить")
 		return true
 	}
 	err := p.decline(p.ctx)

@@ -190,7 +190,7 @@ func (u *User) routeCall(c callNotice) (id.RoomID, string) {
 		}
 	}
 	if !c.missed {
-		body += "\nОтветьте в приложении MAX или на web.max.ru."
+		body += "\nПринять звонок можно в приложении MAX или на web.max.ru."
 	}
 	return room, body
 }
@@ -212,7 +212,7 @@ func (u *User) notifyCall(ctx context.Context, c callNotice) {
 		return
 	}
 	if offer != nil {
-		content.Body += "\nЧтобы отклонить звонок, ответьте на это сообщение командой !Отклонить в течение 30 секунд."
+		content.Body += "\nЧтобы сбросить звонок, выберите «Ответить» на этом сообщении и в течение 30 секунд отправьте команду\n!Отклонить"
 	}
 	resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)
 	sent := err == nil && resp != nil && resp.EventID != ""

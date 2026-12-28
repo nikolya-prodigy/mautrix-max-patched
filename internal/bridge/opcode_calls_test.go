@@ -40,7 +40,7 @@ func TestIncomingCallRouting(t *testing.T) {
 	u.ControlRoomID = ""
 	check(dm, "", "")
 	u.PortalRooms[cid] = "!direct:example.test"
-	check(dm, u.PortalRooms[cid], "Ответьте")
+	check(dm, u.PortalRooms[cid], "Принять звонок можно")
 	u.IsAuthed = false
 	check(dm, "", "")
 }
