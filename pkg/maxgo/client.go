@@ -92,6 +92,14 @@ func (c *Client) IsConnected() bool {
 	return connected
 }
 
+// ConnectionDone closes when this transport is replaced or disconnected.
+// It is nil when no connection is open.
+func (c *Client) ConnectionDone() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connClosed
+}
+
 // IsReady reports whether the transport is connected and token authentication has completed (or no token is set).
 func (c *Client) IsReady() bool {
 	if !c.isOnline.Load() {

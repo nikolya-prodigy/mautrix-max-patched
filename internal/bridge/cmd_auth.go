@@ -144,11 +144,13 @@ func handleAuthCommands(c *commandContext) bool {
 
 	case cmdClean == "статус":
 		roomsCount := 0
+		historyStatus := ""
 		authIcon, authText := "🔴", loginHint
 		if u != nil {
 			authIcon, authText = u.sessionStatus()
 			u.mu.RLock()
 			client = u.MaxClient
+			historyStatus = u.catchupStatus
 			for cid, rID := range u.PortalRooms {
 				if rID != "" && !u.PortalIgnored[cid] {
 					roomsCount++
@@ -191,7 +193,7 @@ func handleAuthCommands(c *commandContext) bool {
 			authIcon, authText,
 			roomsIcon, roomsCount,
 			e2eeRoomIcon, e2eeRoomText,
-			e2eePortalsIcon, e2eePortalsText))
+			e2eePortalsIcon, e2eePortalsText)+historyStatus)
 		return true
 
 	}

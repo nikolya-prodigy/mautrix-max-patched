@@ -319,6 +319,9 @@ func (d *Database) DeletePortal(chatID int64, receiverMXID id.UserID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if _, err := d.db.Exec(`DELETE FROM max_history_checkpoints WHERE chat_id=$1 AND receiver_mxid=$2`, chatID, receiverMXID); err != nil {
+		return err
+	}
 	query := `DELETE FROM portals WHERE chat_id = $1 AND receiver_mxid = $2`
 	if d.dialect == "sqlite3" {
 		query = `DELETE FROM portals WHERE chat_id = ? AND receiver_mxid = ?`
@@ -331,6 +334,9 @@ func (d *Database) DeleteAllPortalsForUser(receiverMXID id.UserID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if _, err := d.db.Exec(`DELETE FROM max_history_checkpoints WHERE receiver_mxid=$1`, receiverMXID); err != nil {
+		return err
+	}
 	query := `DELETE FROM portals WHERE receiver_mxid = $1`
 	if d.dialect == "sqlite3" {
 		query = `DELETE FROM portals WHERE receiver_mxid = ?`

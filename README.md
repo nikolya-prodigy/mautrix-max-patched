@@ -238,6 +238,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
+| `sync.catchup_limit` | No | Check the latest 1–500 messages per linked room for gaps on login or reconnect. Disabled by default (0). Requires `manual_portals` and `bridge.encryption.require`. The first run starts at the current time. Use `Статус` for the result. If the bot reports a truncated check, request older messages with `!история 100` in the affected room. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
 | `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption. |

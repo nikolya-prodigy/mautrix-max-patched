@@ -104,8 +104,10 @@ type User struct {
 
 	PendingDeletion *PendingChatDeletion
 
-	postAuthMu sync.Mutex
-	mu         sync.RWMutex
+	postAuthMu    sync.Mutex
+	catchupMu     sync.Mutex
+	catchupStatus string
+	mu            sync.RWMutex
 }
 
 func NewUser(dbUser *DBUser, db *Database) *User {
@@ -372,6 +374,7 @@ func (u *User) SavePortal(chatID int64) {
 		return
 	}
 	u.mu.RLock()
+	viewer := u.MaxViewerID
 	p := &DBPortal{
 		ChatID:       chatID,
 		ReceiverMXID: u.MXID,
@@ -390,7 +393,11 @@ func (u *User) SavePortal(chatID int64) {
 	if p.RoomID != "" {
 		SetRoomChatIDMapping(p.RoomID, p.ChatID)
 	}
-	_ = u.DB.SavePortal(p)
+	if err := u.DB.SavePortal(p); err == nil && AppConfig.Sync.CatchupLimit > 0 {
+		if err := u.DB.seedHistory(p, viewer, time.Now().UnixMilli()); err != nil {
+			log.Print("[Catchup] Could not initialize portal checkpoint")
+		}
+	}
 }
 
 func (u *User) DeletePortal(chatID int64) {
@@ -495,7 +502,12 @@ func (u *User) StartClient(ctx context.Context) error {
 	u.MaxClient = client
 
 	client.OnDisconnect = func() { u.noteOffline(client) }
-	client.OnConnect = func() { u.noteReady(client) }
+	client.OnConnect = func() {
+		if AppConfig.Sync.CatchupLimit > 0 && u.DB != nil {
+			go u.watchHistory(clientCtx, client, client.ConnectionDone())
+		}
+		u.noteReady(client)
+	}
 
 	// Dispatch packets asynchronously so handlers never block readLoop.
 	client.OnPacket(func(pkt *maxgo.Packet) {
@@ -640,6 +652,7 @@ func (u *User) stopClientLocked() {
 	}
 	u.disconnectNotified = false
 	u.loginPending = false
+	u.catchupStatus = ""
 	u.lastStateRetry = time.Time{}
 	if u.MaxClient != nil {
 		u.MaxClient.Close()
