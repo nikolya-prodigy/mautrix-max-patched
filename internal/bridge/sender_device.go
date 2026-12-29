@@ -40,11 +40,19 @@ type recipientSnapshot struct {
 }
 
 func (cfg EncryptionConfig) signedRoom(room id.RoomID, owner id.UserID) bool {
-	return room != "" && owner != "" && cfg.Require && cfg.SignedSenderRoom == string(room) && cfg.SignedSenderOwner == string(owner)
+	return room != "" && owner != "" && cfg.Require && (cfg.SignedSenderDMs || cfg.SignedSenderRoom == string(room)) && cfg.SignedSenderOwner == string(owner)
 }
 
-// Use a dedicated client. Changing the shared intent's device would also
-// affect concurrent sends, joins and unrelated portals using this ghost.
+// A shared Matrix account may also be a member of a group. Only the
+// approved contact in this owner's linked DM can use its signed device.
+func (cfg EncryptionConfig) signedContact(room id.RoomID, owner, ghost id.UserID) bool {
+	if !cfg.signedRoom(room, owner) {
+		return false
+	}
+	p, ok := senderProfiles.Load(portalSender{room, ghost})
+	return ok && p.direct && p.owner == owner
+}
+
 func prepareSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) error {
 	unlock := acquireKeyedMutex(&senderDeviceLocks, string(ghost))
 	defer unlock()
@@ -65,10 +73,18 @@ func encryptAsSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID
 	return d.encrypt(ctx, room, owner, typ, content)
 }
 
+func linkedSenderDM(ctx context.Context, room id.RoomID, owner id.UserID) bool {
+	var linked bool
+	return globalDB != nil && globalDB.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM portals
+ WHERE receiver_mxid=$1 AND room_id=$2 AND chat_type='DIALOG' AND chat_id>0 AND NOT ignored)`, owner, room).Scan(&linked) == nil && linked
+}
+
 func loadSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) (*senderDevice, error) {
-	profile, approved := senderProfiles.Load(portalSender{room, ghost})
-	if !approved || profile.owner != owner || !AppConfig.Sync.EncryptedGhosts || !AppConfig.Bridge.Encryption.signedRoom(room, owner) || ghost.Homeserver() != as.HomeserverDomain || parseGhostTargetID(ghost) <= 0 || cryptoHelper == nil {
+	if !AppConfig.Sync.EncryptedGhosts || !AppConfig.Bridge.Encryption.signedContact(room, owner, ghost) || ghost.Homeserver() != as.HomeserverDomain || parseGhostTargetID(ghost) <= 0 || cryptoHelper == nil {
 		return nil, errors.New("invalid signed sender scope")
+	}
+	if !linkedSenderDM(ctx, room, owner) {
+		return nil, errors.New("no linked DM for sender")
 	}
 	d, ok := signedDevices.Load(ghost)
 	if !ok {
@@ -77,6 +93,7 @@ func loadSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) (*s
 		if !ok {
 			return nil, errors.New("missing persistent crypto store")
 		}
+		// Never change the device on the shared intent used by other rooms.
 		cli := as.NewMautrixClient(ghost)
 		cli.DefaultHTTPRetries = 0
 		cli.Log = zerolog.Nop()
@@ -211,6 +228,10 @@ func (d *senderDevice) encrypt(ctx context.Context, room id.RoomID, owner id.Use
 		}
 		d.recipients[room] = current
 	}
+	return encryptForOwner(ctx, m, room, owner, typ, content)
+}
+
+func encryptForOwner(ctx context.Context, m *crypto.OlmMachine, room id.RoomID, owner id.UserID, typ event.Type, content any) (*event.EncryptedEventContent, error) {
 	enc, err := m.EncryptMegolmEvent(ctx, room, typ, content)
 	if crypto.IsShareError(err) {
 		if err = m.ShareGroupSession(ctx, room, []id.UserID{owner}); err != nil {

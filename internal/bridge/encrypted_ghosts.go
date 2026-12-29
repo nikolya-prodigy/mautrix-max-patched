@@ -21,6 +21,7 @@ type portalSender struct {
 }
 
 type portalProfile struct {
+	direct      bool
 	owner       id.UserID
 	name        string
 	avatar      id.ContentURIString
@@ -74,7 +75,7 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 		}
 	}
 	info := u.privateContact(uid)
-	profile := portalProfile{owner: u.MXID, name: info.name}
+	profile := portalProfile{owner: u.MXID, name: info.name, direct: dm}
 	if !dm {
 		profile.photoSource = computeAvatarHash([]byte(info.avatarURL))
 		if known && previous.owner == u.MXID {
@@ -165,7 +166,7 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 	return ghost
 }
 
-// As in mautrix bridgev2, the bridge device encrypts and the ghost sends.
+// Select the sender independently of which device will encrypt the event.
 // Never use a human intent, an unrelated ghost, or a stale room binding.
 func encryptedSender(room id.RoomID, owner id.UserID, intent *appservice.IntentAPI) *appservice.IntentAPI {
 	if AppConfig.Sync.EncryptedGhosts && intent != nil {

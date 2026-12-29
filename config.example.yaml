@@ -32,10 +32,11 @@ bridge:
     allow_key_sharing: false
     # Require Megolm for messages and notices. Enable default above before using.
     require: false
-    # Experimental. Leave both blank to use only the bot device.
+    # Experimental. Select one linked DM or all linked DMs of the named owner.
     # Requires encrypted_ghosts, required encryption and disabled key sharing.
     # A linked DM may provision its existing ghost during login.
     # Removing the scope stops new signed sends but leaves the device and keys.
+    signed_sender_dms: false # All linked DMs of signed_sender_owner, excludes groups
     signed_sender_room: ""   # Exact Matrix room ID, e.g. !room:example.org
     signed_sender_owner: ""  # Matrix ID of its owner, e.g. @alice:example.org
   avatar_badge: true

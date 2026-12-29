@@ -57,6 +57,7 @@ func (s *SyncConfig) useLazyGhosts() bool {
 }
 
 type EncryptionConfig struct {
+	SignedSenderDMs   bool   `yaml:"signed_sender_dms,omitempty"`
 	SignedSenderRoom  string `yaml:"signed_sender_room,omitempty"`
 	SignedSenderOwner string `yaml:"signed_sender_owner,omitempty"`
 	Require           bool   `yaml:"require,omitempty"`
@@ -240,6 +241,7 @@ func LoadConfig(path string) error {
 	cfg.Sync.ManualPortals = false
 	cfg.Bridge.Encryption.Require = false
 	cfg.Bridge.Encryption.SignedSenderRoom = ""
+	cfg.Bridge.Encryption.SignedSenderDMs = false
 	cfg.Bridge.Encryption.SignedSenderOwner = ""
 	cfg.Sync.EncryptedGhosts = false
 	cfg.Sync.IsolateContacts = false
@@ -272,9 +274,13 @@ func LoadConfig(path string) error {
 	if limit := cfg.Sync.GroupSenderLimit; limit != nil && (*limit < 0 || !cfg.Sync.ManualPortals) {
 		return fmt.Errorf("sync.group_sender_limit must be non-negative and requires sync.manual_portals: true")
 	}
-	if e := cfg.Bridge.Encryption; e.SignedSenderRoom != "" || e.SignedSenderOwner != "" {
-		if _, _, err := id.UserID(e.SignedSenderOwner).Parse(); err != nil || !strings.HasPrefix(e.SignedSenderRoom, "!") || len(e.SignedSenderRoom) < 2 || !cfg.Sync.EncryptedGhosts || !e.Allow || !e.Require || e.IsKeySharingAllowed() {
-			return fmt.Errorf("signed senders require one room, one owner, encrypted ghosts, required encryption and disabled key requests")
+	if e := cfg.Bridge.Encryption; e.SignedSenderDMs || e.SignedSenderRoom != "" || e.SignedSenderOwner != "" {
+		oneRoom := strings.HasPrefix(e.SignedSenderRoom, "!") && len(e.SignedSenderRoom) > 1
+		if e.SignedSenderDMs && e.SignedSenderRoom != "" || !e.SignedSenderDMs && !oneRoom {
+			return fmt.Errorf("select one signed sender room or all linked DMs, exclusively")
+		}
+		if _, _, err := id.UserID(e.SignedSenderOwner).Parse(); err != nil || !cfg.Sync.EncryptedGhosts || !e.Allow || !e.Require || e.IsKeySharingAllowed() {
+			return fmt.Errorf("signed senders require an owner, encrypted ghosts, required encryption and disabled key requests")
 		}
 	}
 	if cfg.Sync.EncryptedGhosts && (!cfg.Sync.ManualPortals || !cfg.Sync.IsolateContacts || !cfg.Sync.TrackGhostUsage || !cfg.Bridge.Encryption.Require || cfg.Sync.GroupSenderLimit == nil) {

@@ -87,6 +87,18 @@ func (s *Synapse) Eligible(ctx context.Context, c Candidate) (bool, error) {
 		info.Deactivated == nil || *info.Deactivated || info.ThreePIDs == nil || len(info.ThreePIDs) > 0 || info.ExternalIDs == nil || len(info.ExternalIDs) > 0 {
 		return false, nil
 	}
+	// A signed ghost has a persistent Matrix identity even after leaving a
+	// portal. Require positive confirmation that there are no devices.
+	var devices struct {
+		Total   *int              `json:"total"`
+		Devices []json.RawMessage `json:"devices"`
+	}
+	if err := s.request(ctx, "v2/users/"+user+"/devices", &devices); err != nil {
+		return false, err
+	}
+	if devices.Total == nil || *devices.Total != 0 || devices.Devices == nil || len(devices.Devices) != 0 {
+		return false, nil
+	}
 	var rooms struct{ Memberships map[string]string }
 	if err := s.request(ctx, "v1/users/"+user+"/memberships", &rooms); err != nil {
 		return false, err

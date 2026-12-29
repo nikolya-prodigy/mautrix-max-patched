@@ -115,3 +115,67 @@ func TestSignedSenderScope(t *testing.T) {
 		t.Fatal("requires encryption")
 	}
 }
+
+func TestSignedSenderConfigReload(t *testing.T) {
+	old, previous := AppConfig, configPath
+	t.Cleanup(func() { AppConfig, configPath = old, previous })
+	AppConfig = Config{}
+	path := t.TempDir() + "/config.yaml"
+	load := func(scope string) error {
+		data := "sync: {manual_portals: true, encrypted_ghosts: true, isolate_contacts: true, track_ghost_usage: true, group_sender_limit: 20}\nbridge:\n  encryption:\n    require: true\n    default: true\n    allow: true\n" + scope
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadConfig(path)
+	}
+	const owner = "    signed_sender_owner: '@alice:test'\n"
+	const room = "    signed_sender_room: '!a:test'\n"
+	const dms = "    signed_sender_dms: true\n"
+	for _, input := range []string{owner, room, dms, owner + room + dms, owner + room + "    allow_key_sharing: true\n"} {
+		if load(input) == nil {
+			t.Fatal("invalid scope accepted")
+		}
+	}
+	if err := load(dms + owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := load(room + owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConfig(""); err != nil {
+		t.Fatal(err)
+	}
+	AppConfig = Config{}
+	if err := ReloadConfig(); err != nil || !AppConfig.Bridge.Encryption.signedRoom("!a:test", "@alice:test") {
+		t.Fatal("scope lost on save")
+	}
+	if err := load(""); err != nil || AppConfig.Bridge.Encryption.signedRoom("!a:test", "@alice:test") {
+		t.Fatal("removed scope still enabled")
+	}
+}
+
+func TestSignedContactScope(t *testing.T) {
+	cfg := EncryptionConfig{Require: true, SignedSenderDMs: true, SignedSenderOwner: "@alice:test"}
+	const contact id.UserID = "@max_22:test"
+	const owner id.UserID = "@alice:test"
+	for _, tc := range []struct {
+		room id.RoomID
+		user id.UserID
+		dm   bool
+		want bool
+	}{
+		{"!dm:test", owner, true, true},
+		{"!group:test", owner, false, false},
+		{"!other:test", "@bob:test", true, false},
+	} {
+		key := portalSender{tc.room, contact}
+		senderProfiles.Store(key, portalProfile{owner: tc.user, direct: tc.dm})
+		if cfg.signedContact(tc.room, tc.user, contact) != tc.want || cfg.signedContact(tc.room, tc.user, "@max_23:test") {
+			t.Error("wrong signed sender scope")
+		}
+		senderProfiles.Delete(key)
+		if cfg.signedContact(tc.room, tc.user, contact) {
+			t.Error("missing sender binding accepted")
+		}
+	}
+}

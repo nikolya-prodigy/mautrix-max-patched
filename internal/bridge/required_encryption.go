@@ -102,7 +102,7 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 		senderProfiles.Delete(portalSender{room, sender.UserID})
 		return nil, fmt.Errorf("portal sender no longer joined")
 	}
-	if sender.UserID != as.BotMXID() && AppConfig.Bridge.Encryption.signedRoom(room, recipient) {
+	if sender.UserID != as.BotMXID() && AppConfig.Bridge.Encryption.signedContact(room, recipient, sender.UserID) {
 		enc, err := encryptAsSender(ctx, room, recipient, sender.UserID, typ, content)
 		if err != nil {
 			return nil, err
@@ -132,7 +132,15 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 		}
 		readyEncryptedRooms.Store(room, true)
 	}
-	enc, err := cli.Crypto.Encrypt(ctx, room, typ, content)
+	var enc *event.EncryptedEventContent
+	// The default helper shares with every joined device. When sender devices
+	// are enabled, only the room owner needs the bot's outgoing session.
+	cfg := AppConfig.Bridge.Encryption
+	if cryptoHelper != nil && cfg.signedRoom(room, recipient) && sender.UserID == as.BotMXID() && linkedSenderDM(ctx, room, recipient) {
+		enc, err = encryptForOwner(ctx, cryptoHelper.Machine(), room, recipient, typ, content)
+	} else {
+		enc, err = cli.Crypto.Encrypt(ctx, room, typ, content)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("encrypt event: %w", err)
 	}

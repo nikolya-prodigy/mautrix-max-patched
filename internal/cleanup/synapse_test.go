@@ -21,6 +21,8 @@ func TestSynapseGuards(t *testing.T) {
 		allowed           bool
 	}{
 		{"unused", me, alone, true},
+		{"signed sender", me, alone, false},
+		{"unknown devices", me, alone, false},
 		{"member elsewhere", me, `{"memberships":{"!hidden:example.test":"join","!other:example.test":"join"}}`, false},
 		{"invited elsewhere", me, `{"memberships":{"!hidden:example.test":"join","!other:example.test":"invite"}}`, false},
 		{"no membership proof", me, `{}`, false},
@@ -38,6 +40,15 @@ func TestSynapseGuards(t *testing.T) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /_synapse/admin/v2/users/" + mxid:
 					fmt.Fprint(w, tc.info)
+				case "GET /_synapse/admin/v2/users/" + mxid + "/devices":
+					switch tc.name {
+					case "signed sender":
+						fmt.Fprint(w, `{"total":1,"devices":[{"device_id":"MAX_SENDER_1"}]}`)
+					case "unknown devices":
+						fmt.Fprint(w, `{}`)
+					default:
+						fmt.Fprint(w, `{"total":0,"devices":[]}`)
+					}
 				case "GET /_synapse/admin/v1/users/" + mxid + "/memberships":
 					if tc.rooms == "" {
 						http.Error(w, "unavailable", 503)
