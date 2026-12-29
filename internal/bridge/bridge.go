@@ -243,6 +243,7 @@ func (b *Bridge) Init(homeserverURL, appserviceURL string, port int, resetE2EE b
 	cryptoHelper = b.CryptoHelper
 	b.BotClient.Crypto = b.CryptoHelper
 	readyEncryptedRooms.Clear()
+	signedDevices.Clear()
 
 	zlog := logging.Setup(b.Config.Logging.Level, b.Config.Logging.Format)
 	b.Logger = zlog

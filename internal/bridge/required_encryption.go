@@ -80,7 +80,7 @@ func requiredRoomRecipient(ctx context.Context, room id.RoomID) (id.UserID, erro
 	return recipient, nil
 }
 
-// Only the bot has a Matrix device. Encrypt explicitly so that missing room
+// Encrypt explicitly so that missing room
 // state or an SDK error can never turn a required send into a plaintext send.
 func sendRequiredEvent(ctx context.Context, room id.RoomID, typ event.Type, content any, ts int64) (*mautrix.RespSendEvent, error) {
 	return sendRequiredAs(ctx, nil, room, typ, content, ts)
@@ -96,6 +96,21 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 	recipient, err := requiredRoomRecipient(ctx, room)
 	if err != nil {
 		return nil, err
+	}
+	sender := encryptedSender(room, recipient, intent)
+	if sender.UserID != as.BotMXID() && !cli.StateStore.IsInRoom(ctx, room, sender.UserID) {
+		senderProfiles.Delete(portalSender{room, sender.UserID})
+		return nil, fmt.Errorf("portal sender no longer joined")
+	}
+	if sender.UserID != as.BotMXID() && AppConfig.Bridge.Encryption.signedRoom(room, recipient) {
+		enc, err := encryptAsSender(ctx, room, recipient, sender.UserID, typ, content)
+		if err != nil {
+			return nil, err
+		}
+		if enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 {
+			return nil, fmt.Errorf("missing signed sender ciphertext")
+		}
+		return sender.SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
 	}
 	// The persistent crypto store outlives the in-memory membership cache.
 	// Refresh devices and start a fresh outbound session on first use after
@@ -123,11 +138,6 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 	}
 	if enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 {
 		return nil, fmt.Errorf("missing Megolm ciphertext")
-	}
-	sender := encryptedSender(room, recipient, intent)
-	if sender.UserID != as.BotMXID() && !cli.StateStore.IsInRoom(ctx, room, sender.UserID) {
-		senderProfiles.Delete(portalSender{room, sender.UserID})
-		return nil, fmt.Errorf("portal sender no longer joined")
 	}
 	return sender.SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
 }

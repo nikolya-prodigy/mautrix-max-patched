@@ -322,7 +322,12 @@ func ensureSpaceAndPortalsForUser(ctx context.Context, u *User, forceInvite bool
 			// not turn a reader into a moderator.
 			kind := u.GetPortalChatType(cid)
 			if kind == "DIALOG" && AppConfig.Sync.EncryptedGhosts {
-				u.encryptedPortalGhost(ctx, cid, 0, rid, false)
+				ghost := u.encryptedPortalGhost(ctx, cid, 0, rid, false)
+				if ghost != nil && AppConfig.Bridge.Encryption.signedRoom(rid, u.MXID) {
+					if err := prepareSender(ctx, rid, u.MXID, ghost.UserID); err != nil {
+						log.Printf("[Signed sender] Preparation failed: %v", err)
+					}
+				}
 			}
 			if kind != "CHANNEL" && kind != "BROADCAST" && !isMaxSystemBotChatIDForUser(u, cid) {
 				ensureUserModeratorInRoom(ctx, as, rid, userMXID)
