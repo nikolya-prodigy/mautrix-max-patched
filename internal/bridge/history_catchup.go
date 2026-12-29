@@ -70,12 +70,12 @@ func (t historyTarget) finish(d *Database, since, start int64) error {
 
 // While online, keep a small overlap for in-flight events. Never move a failed
 // room past a gap. Newly linked rooms already start at the moment of approval.
-func (d *Database) heartbeatHistory(owner id.UserID, viewer, start, now int64) error {
+func (d *Database) heartbeatHistory(owner id.UserID, viewer, start, finished, now int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := d.db.Exec(`UPDATE max_history_checkpoints SET since_ms=$1 WHERE receiver_mxid=$2 AND viewer_id=$3 AND
  (checked_ms >= $4 OR (checked_ms=0 AND since_ms > $5)) AND since_ms < $6`,
-		now-historyOverlap.Milliseconds(), owner, viewer, start, start, now-historyOverlap.Milliseconds())
+		now-historyOverlap.Milliseconds(), owner, viewer, start, finished, now-historyOverlap.Milliseconds())
 	return err
 }
 
@@ -246,6 +246,12 @@ func (t historyTarget) check(ctx context.Context, u *User, fetch historyFetch, s
 		return 0, false, nil
 	}
 	since, err := t.since(u.DB)
+	// Authentication can save this portal while an earlier room is being
+	// checked. In that case the first approved timestamp is later than the
+	// connection-wide snapshot. Never move it back to include older history.
+	if since > start && since <= time.Now().UnixMilli() {
+		start = time.Now().UnixMilli()
+	}
 	if err != nil || since <= 0 || since > start {
 		return 0, false, errors.New("invalid history checkpoint")
 	}
@@ -346,6 +352,7 @@ func (u *User) watchHistory(parent context.Context, client *maxgo.Client, done <
 		sendEncryptedNotice(ctx, room, summary)
 	}
 
+	finished := time.Now().UnixMilli()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -356,7 +363,7 @@ func (u *User) watchHistory(parent context.Context, client *maxgo.Client, done <
 			if ctx.Err() != nil || !client.IsReady() || client.ConnectionDone() != done {
 				return
 			}
-			if err := u.DB.heartbeatHistory(owner, viewer, start, time.Now().UnixMilli()); err != nil {
+			if err := u.DB.heartbeatHistory(owner, viewer, start, finished, time.Now().UnixMilli()); err != nil {
 				log.Print("[Catchup] Checkpoint update failed")
 			}
 		}

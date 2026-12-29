@@ -77,7 +77,7 @@ func TestHistoryScopeAndFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("timeout ignored")
 	}
-	if err = u.DB.heartbeatHistory(u.MXID, 1, start, start+600000); err != nil {
+	if err = u.DB.heartbeatHistory(u.MXID, 1, start, start+50, start+600000); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := target.since(u.DB); after != since {
@@ -86,7 +86,7 @@ func TestHistoryScopeAndFailure(t *testing.T) {
 	if err = target.finish(u.DB, since, start); err != nil {
 		t.Fatal(err)
 	}
-	if err = u.DB.heartbeatHistory(u.MXID, 1, start, start+600000); err != nil {
+	if err = u.DB.heartbeatHistory(u.MXID, 1, start, start+50, start+600000); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := target.since(u.DB); after != start+480000 {
@@ -184,5 +184,28 @@ func TestHistoryEncryptedReplay(t *testing.T) {
 			t.Fatalf("attempt %d n %d cut %v sends %d err %v", i, n, cut, sent.Load(), err)
 		}
 		clearRoomMsgMappings(room)
+	}
+}
+
+func TestHistoryConcurrentFirstLogin(t *testing.T) {
+	u, _ := setupSyncPolicyTest(t, SyncConfig{CatchupLimit: 20, ManualPortals: true})
+	u.DB = initTestDB(t)
+	start := time.Now().UnixMilli() - 50
+	u.PortalRooms[-7] = "!group:example.test"
+	u.SavePortal(-7)
+	defer u.DeletePortal(-7)
+	target := u.historyTargets()[0]
+	since, err := target.since(u.DB)
+	if err != nil || since <= start {
+		t.Fatal("missing new approval")
+	}
+	n, cut, err := target.check(t.Context(), u, func(_ context.Context, chat, from int64, _, _ int) (*maxgo.Packet, error) {
+		if from < since {
+			t.Fatal("query predates approval")
+		}
+		return historyPacket(chat, historyMessage(1, start)), nil
+	}, start, 20)
+	if err != nil || n != 0 || cut {
+		t.Fatal("initial sync raced with approval", n, cut, err)
 	}
 }
