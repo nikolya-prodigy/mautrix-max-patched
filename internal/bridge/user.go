@@ -98,6 +98,9 @@ type User struct {
 	ChatListIndexMu    sync.RWMutex
 	disconnectTimer    *time.Timer
 	disconnectNotified bool
+	clientCancel       context.CancelFunc
+	loginPending       bool
+	lastStateRetry     time.Time
 
 	PendingDeletion *PendingChatDeletion
 
@@ -198,7 +201,6 @@ func (u *User) saveToDBLocked() error {
 	isAuthed := u.IsAuthed
 	if !isAuthed && u.Token != "" && u.MaxViewerID != 0 {
 		isAuthed = true
-		u.IsAuthed = true
 	}
 	dbUser := &DBUser{
 		MXID:          u.MXID,
@@ -448,15 +450,21 @@ func (u *User) ClearPortals() {
 
 // StartClient opens or reconnects the user's MAX WebSocket client and wires packet handlers.
 func (u *User) StartClient(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	u.mu.Lock()
+	if u.Token == "" {
+		u.mu.Unlock()
+		return fmt.Errorf("no saved MAX session")
+	}
 	if u.MaxClient != nil {
 		if u.MaxClient.IsConnected() {
 			u.mu.Unlock()
 			return nil
 		}
 		log.Printf("[User %s] Closing existing offline/reconnecting client before starting new one...", u.MXID)
-		_ = u.MaxClient.Close()
-		u.MaxClient = nil
+		u.stopClientLocked()
 	}
 
 	wsURL := AppConfig.MAX.WSURL
@@ -482,58 +490,21 @@ func (u *User) StartClient(ctx context.Context) error {
 		client.SetAuth(u.Token, u.MaxViewerID)
 	}
 
+	clientCtx, cancel := context.WithCancel(ctx)
+	u.clientCancel = cancel
 	u.MaxClient = client
-	u.mu.Unlock()
 
-	client.OnDisconnect = func() {
-		log.Printf("[User %s] Disconnected from MAX WebSocket", u.MXID)
-		delay := AppConfig.Bridge.DisconnectNoticeDelay
-		if delay <= 0 {
-			delay = 30 * time.Second
-		}
-		u.mu.Lock()
-		// Start the disconnect notice timer once; keep disconnectNotified set across brief drops
-		// so OnConnect reliably posts a reconnection notice.
-		if !u.disconnectNotified && u.disconnectTimer == nil {
-			u.disconnectTimer = time.AfterFunc(delay, func() {
-				u.mu.Lock()
-				u.disconnectNotified = true
-				u.disconnectTimer = nil
-				u.mu.Unlock()
-				ctrlRoom := u.GetControlRoom()
-				if ctrlRoom != "" {
-					sendEncryptedNotice(context.Background(), ctrlRoom, "Потеряно соединение с сервером MAX. Выполняется фоновое переподключение...")
-				}
-			})
-		}
-		u.mu.Unlock()
-	}
-	client.OnConnect = func() {
-		log.Printf("[User %s] Connected to MAX WebSocket!", u.MXID)
-		u.mu.Lock()
-		wasNotified := u.disconnectNotified
-		if u.disconnectTimer != nil {
-			u.disconnectTimer.Stop()
-			u.disconnectTimer = nil
-		}
-		u.disconnectNotified = false
-		u.mu.Unlock()
-
-		if wasNotified {
-			ctrlRoom := u.GetControlRoom()
-			if ctrlRoom != "" {
-				sendEncryptedNotice(context.Background(), ctrlRoom, "Соединение с сервером MAX успешно восстановлено.")
-			}
-		} else {
-			log.Printf("[User %s] Reconnected within grace period (%v), disconnect notice suppressed", u.MXID, AppConfig.Bridge.DisconnectNoticeDelay)
-		}
-
-		go u.FlushOutbox(context.Background())
-		go u.RunPostAuthSync(context.Background(), nil)
-	}
+	client.OnDisconnect = func() { u.noteOffline(client) }
+	client.OnConnect = func() { u.noteReady(client) }
 
 	// Dispatch packets asynchronously so handlers never block readLoop.
 	client.OnPacket(func(pkt *maxgo.Packet) {
+		// Process rejection before the dialer's retry loop can pick up the token.
+		if sessionRejected(pkt) {
+			u.expireSession(client)
+			return
+		}
+
 		go func(p *maxgo.Packet) {
 			timeout := 30 * time.Second
 			if p.Opcode == maxgo.OpcodeGetMessages || p.Opcode == 33 || p.Opcode == 49 {
@@ -541,18 +512,18 @@ func (u *User) StartClient(ctx context.Context) error {
 			}
 			pktCtx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			RouteUserPacket(pktCtx, u, p)
+			u.mu.RLock()
+			current := u.MaxClient == client
+			u.mu.RUnlock()
+			if current {
+				RouteUserPacket(context.WithValue(pktCtx, packetClientKey{}, client), u, p)
+			}
 		}(pkt)
 	})
 
-	log.Printf("[User %s] Connecting MAX WebSocket client (ViewerID: %d, Token len: %d)...", u.MXID, u.MaxViewerID, len(u.Token))
-	go func() {
-		if err := client.Connect(context.Background()); err != nil {
-			log.Printf("[User %s] WebSocket connection ended with: %v", u.MXID, err)
-		}
-	}()
-
-	go u.startOutboxWorker(ctx)
+	u.mu.Unlock()
+	go client.ConnectWithRetry(clientCtx)
+	go u.startOutboxWorker(clientCtx)
 
 	return nil
 }
@@ -580,7 +551,7 @@ func (u *User) FlushOutbox(ctx context.Context) {
 	client := u.MaxClient
 	u.mu.RUnlock()
 
-	if client == nil || !client.IsConnected() {
+	if client == nil || !client.IsReady() {
 		// Re-queue if still disconnected.
 		u.outboxMu.Lock()
 		u.outboxQueue = append(items, u.outboxQueue...)
@@ -643,7 +614,7 @@ func (u *User) startOutboxWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			u.mu.RLock()
-			online := u.MaxClient != nil && u.MaxClient.IsConnected()
+			online := u.MaxClient != nil && u.MaxClient.IsReady()
 			u.mu.RUnlock()
 			if online {
 				u.FlushOutbox(ctx)
@@ -655,6 +626,21 @@ func (u *User) startOutboxWorker(ctx context.Context) {
 func (u *User) StopClient() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.stopClientLocked()
+}
+
+func (u *User) stopClientLocked() {
+	if u.clientCancel != nil {
+		u.clientCancel()
+		u.clientCancel = nil
+	}
+	if u.disconnectTimer != nil {
+		u.disconnectTimer.Stop()
+		u.disconnectTimer = nil
+	}
+	u.disconnectNotified = false
+	u.loginPending = false
+	u.lastStateRetry = time.Time{}
 	if u.MaxClient != nil {
 		u.MaxClient.Close()
 		u.MaxClient = nil
@@ -662,12 +648,14 @@ func (u *User) StopClient() {
 }
 
 func (u *User) Logout(ctx context.Context) {
-	u.StopClient()
+	CancelLogin(u.MXID)
 	clearUserPendingSearch(u)
 	pendingSearchRoom.Delete(string(u.MXID))
 	u.mu.Lock()
+	u.stopClientLocked()
 	u.Token = ""
 	u.MaxViewerID = 0
+	u.Phone = ""
 	u.IsAuthed = false
 	u.privateContacts.Clear()
 	u.serviceContacts.Clear()

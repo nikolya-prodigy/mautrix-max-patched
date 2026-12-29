@@ -297,6 +297,10 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 	// Use context.Background so the flow outlives the incoming HTTP transaction.
 	ctxTask, cancelTask := context.WithCancel(context.Background())
 	sess := startCDPSession(mxid, cancelTask)
+	runBrowserAuth(ctxTask, cancelTask, sess, u, rawPhone, isRegistration, mxid)
+}
+
+func runBrowserAuth(ctxTask context.Context, cancelTask context.CancelFunc, sess *cdpLoginSession, u *User, rawPhone string, isRegistration bool, mxid id.UserID) {
 	defer func() {
 		cancelTask()
 		finishCDPSession(mxid, sess)
@@ -315,14 +319,14 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 	}
 
 	var ctrlRoom id.RoomID
-	if u != nil && u.ControlRoomID != "" {
-		ctrlRoom = u.ControlRoomID
+	if u != nil {
+		ctrlRoom = u.GetControlRoom()
 	}
 	if ctrlRoom != "" {
 		if isRegistration {
-			sendEncryptedNotice(ctxTask, ctrlRoom, fmt.Sprintf("[1/5] Запуск браузерной регистрации для %s...", rawPhone))
+			sendEncryptedNotice(ctxTask, ctrlRoom, "[1/5] Запуск браузерной регистрации...")
 		} else {
-			sendEncryptedNotice(ctxTask, ctrlRoom, fmt.Sprintf("[1/4] Запуск браузерной авторизации для %s...", rawPhone))
+			sendEncryptedNotice(ctxTask, ctrlRoom, "[1/4] Запуск браузерной авторизации...")
 		}
 	}
 
@@ -497,10 +501,10 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 	}
 
 	// Enter phone number and submit the form.
-	step2Notice := fmt.Sprintf("[2/4] Ввод номера телефона %s...", rawPhone)
+	step2Notice := "[2/4] Ввод номера телефона..."
 	step2Caption := "Скриншот [2/4]: Введен номер телефона"
 	if isRegistration {
-		step2Notice = fmt.Sprintf("[2/5] Ввод номера телефона %s...", rawPhone)
+		step2Notice = "[2/5] Ввод номера телефона..."
 		step2Caption = "Скриншот [2/5]: Введен номер телефона"
 	}
 	if ctrlRoom != "" {
@@ -1317,44 +1321,25 @@ func RunChromedpAuth(parentCtx context.Context, u *User, rawPhone string, isRegi
 	}
 
 	if capturedToken != "" {
-		var tokenMap map[string]interface{}
-		if err := json.Unmarshal([]byte(capturedToken), &tokenMap); err == nil {
-			tok, _ := tokenMap["token"].(string)
-			var vid int64
-			if v, ok := tokenMap["viewerId"].(int64); ok {
-				vid = v
-			} else if vFloat, ok := tokenMap["viewerId"].(float64); ok {
-				vid = int64(vFloat)
+		if ctxTask.Err() != nil || u == nil {
+			return
+		}
+		var login struct {
+			Token  string      `json:"token"`
+			Viewer json.Number `json:"viewerId"`
+		}
+		if json.Unmarshal([]byte(capturedToken), &login) != nil {
+			login.Token = ""
+		}
+		vid, _ := login.Viewer.Int64()
+		if msg := u.installLogin(sess, vid, rawPhone, login.Token); msg != "" {
+			if ctrlRoom != "" {
+				sendEncryptedNotice(ctxTask, ctrlRoom, msg)
 			}
-
-			if tok != "" {
-				if u != nil {
-					u.mu.Lock()
-					u.Token = tok
-					u.MaxViewerID = vid
-					u.Phone = rawPhone
-					if u.DeviceID == "" {
-						u.DeviceID = generateMaxDeviceID()
-					}
-					u.IsAuthed = true
-					u.mu.Unlock()
-					_ = u.SaveToDB()
-					_ = u.StartClient(context.Background())
-				}
-				if ctrlRoom != "" {
-					if isRegistration {
-						sendEncryptedNotice(ctxTask, ctrlRoom, "<b>Регистрация успешно завершена!</b> Новый аккаунт MAX создан, сессия сохранена, мост подключен.")
-					} else {
-						sendEncryptedNotice(ctxTask, ctrlRoom, "<b>Авторизация успешно завершена!</b> Сессия сохранена, мост подключен.")
-					}
-					if u != nil {
-						go maybePromptVerificationForUser(context.Background(), ctrlRoom, u.MXID)
-					}
-				}
-				if u != nil {
-					go ensureSpaceAndPortalsForUser(context.Background(), u, true)
-				}
-			}
+			return
+		}
+		if ctxTask.Err() == nil && getCDPSession(mxid) == sess {
+			_ = u.StartClient(context.Background())
 		}
 	} else if !codeEntered {
 		log.Printf("[Go Chromedp TIMEOUT] Session token was not captured (code was never entered).")

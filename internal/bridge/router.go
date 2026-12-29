@@ -680,7 +680,8 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 			}
 			ctrlRoom := user.EnsureControlRoom(ctx)
 			if ctrlRoom != "" {
-				sendEncryptedNotice(ctx, ctrlRoom, "<b>Сообщение не отправлено в MAX</b><br/><br/>Вы попытались отправить сообщение в чат MAX, но ваш аккаунт Matrix не подключен к MAX.<br/><br/>Чтобы отправлять сообщения, введите в этом диалоге команду:<br/><code>вход +7XXXXXXXXXX</code> со своим номером телефона.")
+				_, detail := user.sessionStatus()
+				sendEncryptedNotice(ctx, ctrlRoom, "<b>Сообщение не отправлено в MAX.</b><br/>"+detail)
 			}
 			return
 		}

@@ -338,7 +338,8 @@ func (d *Database) AutoMigrateFromJSON(adminMXID id.UserID) {
 			SpaceRoom   string `json:"space_room"`
 		}
 		if err := json.Unmarshal(data, &sess); err == nil && sess.Token != "" {
-			if existingUser == nil || !existingUser.IsAuthed {
+			// An existing database row may represent a revoked session or an explicit logout.
+			if existingUser == nil {
 				u := &DBUser{
 					MXID:          adminMXID,
 					MaxViewerID:   sess.ViewerID,

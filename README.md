@@ -329,7 +329,8 @@ Command verbs are case-insensitive (e.g., `Чаты`, `чаты`, and `ЧАТЫ`
 | Command | Description |
 |---|---|
 | `помощь` | Show help and command overview |
-| `статус` | Show MAX WebSocket, auth, portal count, and E2EE status |
+| `статус` | Show MAX WebSocket, confirmed login, portal count, and E2EE status |
+| `восстановить` | In your control room, sign in with the saved phone number after MAX rejects a session. Existing room bindings require the same MAX account. Temporary network failures retry automatically. |
 | `вход <phone>` / `регистрация <phone>` | Start browser login or registration |
 | `код <code>` / `пароль <pwd>` | Submit SMS code or 2FA cloud password (auto-redacted) |
 | `имя <First> [Last]` / `пропустить` | Set profile name or skip avatar step during registration |

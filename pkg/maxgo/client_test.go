@@ -562,3 +562,61 @@ func TestBuildInitHandshakeDynamicDeviceIDAndAppVersion(t *testing.T) {
 		t.Fatalf("expected custom appVersion 26.9.0, got %q", p2.UserAgent.AppVersion)
 	}
 }
+
+func TestBridgeStartupRetriesBeforeHandshake(t *testing.T) {
+	var mu sync.Mutex
+	attempts := 0
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		first := attempts == 1
+		mu.Unlock()
+		if first {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			p, err := DecodePacket(data)
+			if err != nil {
+				return
+			}
+			msg, err := EncodePacket(1, p.Seq, p.Opcode, map[string]any{"ok": true})
+			if err != nil {
+				return
+			}
+			if conn.WriteMessage(websocket.BinaryMessage, msg) != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	client := NewClient("ws"+strings.TrimPrefix(server.URL, "http"), DefaultAppKey)
+	defer client.Close()
+	client.SetAuth("test-token", 123)
+	connected := make(chan bool, 2)
+	offline := make(chan struct{}, 2)
+	client.OnDisconnect = func() { offline <- struct{}{} }
+	client.OnConnect = func() { connected <- client.IsReady() }
+	client.ConnectWithRetry(t.Context())
+	if client.IsReady() || len(offline) != 1 {
+		t.Fatal("failed dial looked ready or no offline signal")
+	}
+	select {
+	case ready := <-connected:
+		if !ready {
+			t.Fatal("connection notified before login confirmation")
+		}
+	case <-time.After(9 * time.Second):
+		t.Fatal("initial failure not retried")
+	}
+}

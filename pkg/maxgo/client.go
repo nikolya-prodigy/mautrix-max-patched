@@ -289,6 +289,38 @@ func (c *Client) Connect(ctx context.Context) error {
 	return c.connectInternal(ctx)
 }
 
+// ConnectWithRetry is for long-running bridge clients. A failed initial dial
+// has no read loop to schedule recovery. Never reopen an explicitly closed client.
+func (c *Client) ConnectWithRetry(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	c.parentCtx = ctx
+	c.mu.Unlock()
+	c.retryAfterError(ctx, c.reconnectIfDisconnected(ctx))
+}
+
+func (c *Client) ReconnectWithRetry() error {
+	err := c.Reconnect()
+	c.retryAfterError(c.lifecycleContext(nil), err)
+	return err
+}
+
+func (c *Client) retryAfterError(ctx context.Context, err error) {
+	if err != nil && ctx.Err() == nil {
+		c.mu.Lock()
+		notify, closed := c.OnDisconnect, c.isClosed
+		c.mu.Unlock()
+		if !closed {
+			if notify != nil {
+				notify()
+			}
+			c.triggerAutoReconnect()
+		}
+	}
+}
+
 func (c *Client) connectInternal(ctx context.Context) error {
 	ctx = c.lifecycleContext(ctx)
 
@@ -668,6 +700,9 @@ func (c *Client) sendRawPacketWithResponse(ctx context.Context, expectedConn *we
 		return nil, fmt.Errorf("websocket closed before response")
 	case pkt := <-respCh:
 		if pkt.Cmd == 3 {
+			if opcode == OpcodeLoginToken || opcode == OpcodeAuth || opcode == OpcodeSessionAuth {
+				return nil, fmt.Errorf("MAX refused authentication (opcode %d)", opcode)
+			}
 			if m, ok := pkt.Payload.(map[string]interface{}); ok {
 				msg, _ := m["localizedMessage"].(string)
 				if msg == "" {
@@ -748,7 +783,7 @@ func (c *Client) triggerAutoReconnect() {
 					log.Println("[MAX WS Auto-Reconnect] Reconnection successful!")
 					return
 				} else {
-					log.Printf("[MAX WS Auto-Reconnect Warning] Reconnection attempt failed: %v, retrying in 5s...", err)
+					log.Printf("[MAX WS Auto-Reconnect Warning] Reconnection failed (%T), retrying in 5s", err)
 				}
 			}
 		}
