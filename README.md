@@ -306,7 +306,7 @@ Only a live message from the other participant can open a DM. Login, history, re
 
 #### Encrypted ghost senders
 
-Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_portals`, `sync.isolate_contacts`, `sync.track_ghost_usage` and an explicit `sync.group_sender_limit`. Only linked DMs get a ghost on sync. Names and DM avatars are room-specific Matrix state visible to the homeserver. Clients may warn that a ghost message was encrypted by the bot device.
+Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_portals`, `sync.isolate_contacts`, `sync.track_ghost_usage` and an explicit `sync.group_sender_limit`. Only linked DMs get a ghost on sync. Group senders join with their room-specific name and available MAX photo. After connecting, the bridge checks up to 20 previously reserved group senders per login for missing photos, without inviting anyone. Other authors are checked when they next send a message. Photos and names are room state visible to the homeserver. Clients may warn that a ghost message was encrypted by the bot device.
 
 Only new group messages reserve sender slots. The bot alerts the owner when the last slot is taken and labels overflow messages. In the control room use `Чаты` to find the group number, then `Лимит 5` for current usage, `Лимит 5 30` for 30 slots, `Лимит 5 все` for unlimited active authors, `Лимит 5 0` for bot only or `Лимит 5 сброс` for the YAML default. These commands do not import rosters or delete accounts.
 

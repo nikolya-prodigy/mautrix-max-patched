@@ -848,6 +848,7 @@ func (u *User) RunPostAuthSync(ctx context.Context, pendingContactUIDs []int64) 
 	}
 
 	SyncUserPortalsBadgedAvatars(ctx, u)
+	u.fillMissingSenderPhotos(ctx)
 }
 
 func (u *User) RequestChatHistory(ctx context.Context, chatID int64, fromMsgID int64, forward, backward int, replyRoom id.RoomID) error {
