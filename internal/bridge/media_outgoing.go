@@ -260,9 +260,12 @@ func handleOutgoingMatrixImage(ctx context.Context, user *User, evt *event.Event
 			registerOutgoingCID(sentCID, eventID)
 			_, err = client.SendFileMessageWithReplyCID(chatID, sentCID, videoFileID, videoToken, "animation.mp4", replyToMaxMsgID)
 			if err != nil {
-				rollbackOutgoingCID(sentCID)
-				log.Printf("[Matrix -> MAX GIF ERROR] SendFileMessageWithReply failed: %v", err)
-				sendEncryptedNotice(ctx, rID, fmt.Sprintf("Ошибка отправки GIF в MAX: %v", err))
+				if err == maxgo.ErrUnconfirmed {
+					sendEncryptedNotice(ctx, rID, deliveryText("unknown"))
+				} else {
+					rollbackOutgoingCID(sentCID)
+					sendEncryptedNotice(ctx, rID, "Не удалось отправить вложение в MAX.")
+				}
 			} else {
 				log.Printf("[Matrix -> MAX GIF SUCCESS] Sent GIF as MP4 video (fileID=%d, cid=%d, replyTo=%d) to MAX ChatID=%d!", videoFileID, sentCID, replyToMaxMsgID, chatID)
 			}
@@ -303,9 +306,12 @@ func handleOutgoingMatrixImage(ctx context.Context, user *User, evt *event.Event
 		registerOutgoingCID(sentCID, eventID)
 		_, err = client.SendPhotoMessageFullWithReplyCID(chatID, sentCID, photoToken, caption, previewData, imgW, imgH, replyToMaxMsgID)
 		if err != nil {
-			rollbackOutgoingCID(sentCID)
-			log.Printf("[Matrix -> MAX Image ERROR] SendPhotoMessageFullWithReply failed: %v", err)
-			sendEncryptedNotice(ctx, rID, fmt.Sprintf("Ошибка отправки фото в MAX: %v", err))
+			if err == maxgo.ErrUnconfirmed {
+				sendEncryptedNotice(ctx, rID, deliveryText("unknown"))
+			} else {
+				rollbackOutgoingCID(sentCID)
+				sendEncryptedNotice(ctx, rID, "Не удалось отправить вложение в MAX.")
+			}
 		} else {
 			log.Printf("[Matrix -> MAX Image SUCCESS] Sent inline photo card with previewData (%dx%d) (cid=%d, replyTo=%d) to MAX ChatID=%d!", imgW, imgH, sentCID, replyToMaxMsgID, chatID)
 		}
@@ -381,9 +387,12 @@ func handleOutgoingMatrixFile(ctx context.Context, user *User, evt *event.Event,
 		registerOutgoingCID(sentCID, eventID)
 		_, err = client.SendFileMessageWithReplyCID(chatID, sentCID, fileID, fileToken, fName, replyToMaxMsgID)
 		if err != nil {
-			rollbackOutgoingCID(sentCID)
-			log.Printf("[Matrix -> MAX File ERROR] SendFileMessageWithReply failed: %v", err)
-			sendEncryptedNotice(ctx, rID, fmt.Sprintf("Ошибка отправки файла в MAX: %v", err))
+			if err == maxgo.ErrUnconfirmed {
+				sendEncryptedNotice(ctx, rID, deliveryText("unknown"))
+			} else {
+				rollbackOutgoingCID(sentCID)
+				sendEncryptedNotice(ctx, rID, "Не удалось отправить вложение в MAX.")
+			}
 		} else {
 			log.Printf("[Matrix -> MAX File SUCCESS] Sent file (id=%d, cid=%d, replyTo=%d) to MAX ChatID=%d!", fileID, sentCID, replyToMaxMsgID, chatID)
 		}

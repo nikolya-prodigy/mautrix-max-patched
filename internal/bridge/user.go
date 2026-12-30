@@ -38,16 +38,17 @@ const (
 )
 
 type OutboxItem struct {
-	Type        OutboxType
-	ChatID      int64
-	Text        string
-	ReplyToID   int64
-	MaxMsgID    int64
-	Emoji       string
-	Attaches    []map[string]interface{}
-	MatrixEvtID id.EventID
-	RoomID      id.RoomID
-	CreatedAt   time.Time
+	Type          OutboxType
+	ChatID        int64
+	Text          string
+	ReplyToID     int64
+	MaxMsgID      int64
+	Emoji         string
+	Attaches      []map[string]interface{}
+	TargetEventID id.EventID
+	MatrixEvtID   id.EventID
+	RoomID        id.RoomID
+	CreatedAt     time.Time
 }
 
 type User struct {
@@ -88,8 +89,10 @@ type User struct {
 	PendingSMSAuth  *PendingAuthInfo
 
 	// Outgoing retry queue
-	outboxQueue []OutboxItem
-	outboxMu    sync.Mutex
+	outboxQueue  []OutboxItem
+	outboxMu     sync.Mutex
+	deliveryMu   sync.Mutex
+	deliveryWake chan struct{}
 
 	ListChatsReplyRoom id.RoomID
 
@@ -112,6 +115,7 @@ type User struct {
 
 func NewUser(dbUser *DBUser, db *Database) *User {
 	u := &User{
+		deliveryWake:        make(chan struct{}, 1),
 		MXID:                dbUser.MXID,
 		DB:                  db,
 		MaxViewerID:         dbUser.MaxViewerID,
@@ -393,6 +397,9 @@ func (u *User) SavePortal(chatID int64) {
 	if p.RoomID != "" {
 		SetRoomChatIDMapping(p.RoomID, p.ChatID)
 	}
+	if chatID != 0 && (p.Ignored || p.RoomID == "") {
+		u.cancelPending(chatID)
+	}
 	if err := u.DB.SavePortal(p); err == nil && AppConfig.Sync.CatchupLimit > 0 {
 		if err := u.DB.seedHistory(p, viewer, time.Now().UnixMilli()); err != nil {
 			log.Print("[Catchup] Could not initialize portal checkpoint")
@@ -423,6 +430,7 @@ func (u *User) DeletePortal(chatID int64) {
 
 	if u.DB != nil {
 		for _, cid := range ids {
+			u.cancelPending(cid)
 			_ = u.DB.DeletePortal(cid, u.MXID)
 		}
 	}
@@ -433,6 +441,7 @@ func (u *User) ClearPortals() {
 		return
 	}
 	u.mu.Lock()
+	u.cancelPending(0)
 	for _, rID := range u.PortalRooms {
 		if rID != "" {
 			DeleteRoomChatIDMapping(rID)
@@ -489,6 +498,7 @@ func (u *User) StartClient(ctx context.Context) error {
 	}
 
 	client := maxgo.NewClient(wsURL, appKey)
+	client.ConfirmSends = AppConfig.Sync.OutboxTTLSeconds > 0
 	if AppConfig.MAX.AppVersion != "" {
 		client.SetAppVersion(AppConfig.MAX.AppVersion)
 	}
@@ -549,6 +559,10 @@ func (u *User) EnqueueOutbox(item OutboxItem) {
 }
 
 func (u *User) FlushOutbox(ctx context.Context) {
+	if AppConfig.Sync.OutboxTTLSeconds > 0 {
+		u.wakeDelivery()
+		return
+	}
 	u.outboxMu.Lock()
 	if len(u.outboxQueue) == 0 {
 		u.outboxMu.Unlock()
@@ -618,6 +632,10 @@ func (u *User) FlushOutbox(ctx context.Context) {
 }
 
 func (u *User) startOutboxWorker(ctx context.Context) {
+	if AppConfig.Sync.OutboxTTLSeconds > 0 {
+		u.deliveryWorker(ctx)
+		return
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -666,6 +684,7 @@ func (u *User) Logout(ctx context.Context) {
 	pendingSearchRoom.Delete(string(u.MXID))
 	u.mu.Lock()
 	u.stopClientLocked()
+	u.cancelPending(0)
 	u.Token = ""
 	u.MaxViewerID = 0
 	u.Phone = ""

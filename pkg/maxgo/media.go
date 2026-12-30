@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-
-
 // SendPhotoMessage sends a photo attachment with an optional text caption.
 func (c *Client) SendPhotoMessage(chatID int64, photoToken string, text string) (int64, error) {
 	return c.SendPhotoMessageFull(chatID, photoToken, text, nil, 0, 0)
@@ -81,7 +79,7 @@ func (c *Client) SendPhotoMessageFullWithReplyCID(chatID int64, cid int64, photo
 		ChatID:  chatID,
 		Message: msgBody,
 	}
-	return cid, c.SendPacket(0, OpcodeSendMessage, payload)
+	return cid, c.sendOutbound(OpcodeSendMessage, payload)
 }
 
 func (c *Client) removeReadyWaiter(fileID int64, target chan struct{}) {
@@ -210,9 +208,8 @@ func (c *Client) SendFileMessageWithReplyCID(chatID int64, cid int64, fileID int
 		ChatID:  chatID,
 		Message: msgBody,
 	}
-	return cid, c.SendPacket(0, OpcodeSendMessage, payload)
+	return cid, c.sendOutbound(OpcodeSendMessage, payload)
 }
-
 
 func ensureTimeoutCtx(ctx context.Context, fallback time.Duration) (context.Context, context.CancelFunc) {
 	if ctx == nil {
@@ -566,14 +563,14 @@ func (c *Client) SendReaction(chatID int64, messageID int64, emoji string) error
 			},
 		}
 		log.Printf("[MAX SendReaction] ChatID=%d MsgID=%d Emoji=%s", chatID, messageID, emoji)
-		return c.SendPacket(0, 178, payload)
+		return c.sendOutbound(178, payload)
 	} else {
 		payload := map[string]interface{}{
 			"chatId":    NewMaxID(chatID),
 			"messageId": NewMaxID(messageID),
 		}
 		log.Printf("[MAX RemoveReaction] ChatID=%d MsgID=%d", chatID, messageID)
-		return c.SendPacket(0, 179, payload)
+		return c.sendOutbound(179, payload)
 	}
 }
 
@@ -593,6 +590,3 @@ func normalizeMaxReactionEmoji(emoji string) string {
 	}
 	return emoji
 }
-
-
-

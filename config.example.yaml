@@ -65,6 +65,11 @@ sync:
   # connected room. 0 disables recovery, 1..500 requires manual_portals
   # and bridge.encryption.require. First activation starts at the current time.
   catchup_limit: 0
+  # Persist encrypted text, replies, edits, locations and reactions until sent.
+  # Seconds to wait for MAX (1..86400). 0 keeps the legacy in-memory queue.
+  # Requires manual_portals, bridge.encryption.require and a crypto passphrase.
+  # Restart the bridge after changing this setting.
+  outbox_ttl_seconds: 0
   # Optional exception in manual mode: open a DM on its first live incoming message.
   auto_create_dms_on_message: false
   # In manual mode keep contact names and photos private to each Matrix login.

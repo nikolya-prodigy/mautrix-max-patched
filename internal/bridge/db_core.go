@@ -261,6 +261,19 @@ func (d *Database) createSchema() error {
 		sender_limit INTEGER NOT NULL CHECK(sender_limit >= -1),
 		PRIMARY KEY (receiver_mxid, viewer_id, chat_id)
 	)`
+	sequence := "INTEGER PRIMARY KEY AUTOINCREMENT"
+	if d.dialect == "postgres" {
+		sequence = "BIGSERIAL PRIMARY KEY"
+	}
+	outboxQuery := `CREATE TABLE IF NOT EXISTS max_outbox (
+ seq ` + sequence + `,
+ receiver_mxid TEXT NOT NULL,viewer_id BIGINT NOT NULL,
+ room_id TEXT NOT NULL,chat_id BIGINT NOT NULL,event_id TEXT NOT NULL,
+ created_ms BIGINT NOT NULL,expires_ms BIGINT NOT NULL,
+ state TEXT NOT NULL,payload BYTEA,
+ UNIQUE(receiver_mxid,event_id)
+ )`
+	const outboxIndex = `CREATE INDEX IF NOT EXISTS max_outbox_pending ON max_outbox(receiver_mxid,seq) WHERE state IN ('pending','sending')`
 	const historyQuery = `CREATE TABLE IF NOT EXISTS max_history_checkpoints (
  receiver_mxid TEXT NOT NULL,
  viewer_id BIGINT NOT NULL,
@@ -276,7 +289,7 @@ func (d *Database) createSchema() error {
 		user_id BIGINT NOT NULL,
 		PRIMARY KEY (receiver_mxid, chat_id, user_id)
 	)`
-	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery, refsQuery, sendersQuery, senderLimitsQuery, historyQuery} {
+	for _, q := range []string{usersQuery, portalsQuery, mappingsQuery, contactsQuery, pollsQuery, refsQuery, sendersQuery, senderLimitsQuery, historyQuery, outboxQuery, outboxIndex} {
 		if _, err := d.db.Exec(q); err != nil {
 			return fmt.Errorf("query error (%s): %w", q, err)
 		}

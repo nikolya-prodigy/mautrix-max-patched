@@ -34,12 +34,13 @@ type PacketHandler func(pkt *Packet)
 
 // Client manages a persistent MAX WebSocket connection, authentication state, and request/response correlation.
 type Client struct {
-	wsURL            string
-	appKey           string
-	appVersion       string
-	conn             *websocket.Conn
-	seq              int32
-	lastCID          atomic.Int64
+	wsURL      string
+	appKey     string
+	appVersion string
+	conn       *websocket.Conn
+	seq        int32
+	// ConfirmSends waits for a MAX acknowledgement for message writes. Set before connecting.
+	ConfirmSends     bool
 	handlers         map[int]PacketHandler
 	nextHandlerID    int
 	exclusiveWaiters map[int16]chan *Packet
@@ -124,16 +125,19 @@ func (c *Client) IsReady() bool {
 	}
 }
 
+// The bridge correlates echo events across all concurrent MAX clients.
+var lastCID atomic.Int64
+
 // NextCID returns a unique, monotonically increasing client message ID.
 func (c *Client) NextCID() int64 {
 	now := time.Now().UnixMilli()
 	for {
-		prev := c.lastCID.Load()
+		prev := lastCID.Load()
 		next := now
 		if next <= prev {
 			next = prev + 1
 		}
-		if c.lastCID.CompareAndSwap(prev, next) {
+		if lastCID.CompareAndSwap(prev, next) {
 			return next
 		}
 	}

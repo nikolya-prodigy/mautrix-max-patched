@@ -62,6 +62,10 @@ func handleOutgoingMatrixReaction(ctx context.Context, user *User, roomID id.Roo
 			cleanKey = parts[0]
 		}
 
+		if AppConfig.Sync.OutboxTTLSeconds > 0 && targetUser != nil {
+			targetUser.submitDelivery(ctx, OutboxItem{Type: OutboxTypeReaction, ChatID: chatID, TargetEventID: targetEvtID, Emoji: cleanKey, MatrixEvtID: rxnEvtID, RoomID: rID})
+			return
+		}
 		var client *maxgo.Client
 		if targetUser != nil && targetUser.MaxClient != nil && targetUser.MaxClient.IsConnected() {
 			client = targetUser.MaxClient
@@ -90,6 +94,16 @@ func handleOutgoingMatrixReaction(ctx context.Context, user *User, roomID id.Roo
 }
 
 func handleOutgoingMatrixRedaction(ctx context.Context, user *User, roomID id.RoomID, targetChatID int64, redactEventID id.EventID) {
+	if AppConfig.Sync.OutboxTTLSeconds > 0 && user != nil && user.DB != nil {
+		cancelled, err := user.cancelEvent(roomID, targetChatID, redactEventID)
+		if err != nil {
+			sendEncryptedNotice(ctx, roomID, "Не удалось проверить отмену отправки. Проверьте чат в MAX.")
+			return
+		}
+		if cancelled {
+			return
+		}
+	}
 	go func(targetUser *User, rID id.RoomID, chatID int64, redactEvtID id.EventID) {
 		var client *maxgo.Client
 		if targetUser != nil && targetUser.MaxClient != nil && targetUser.MaxClient.IsConnected() {

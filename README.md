@@ -239,6 +239,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
 | `sync.catchup_limit` | No | Check the latest 1–500 messages per linked room for gaps on login or reconnect. Disabled by default (0). Requires `manual_portals` and `bridge.encryption.require`. The first run starts at the current time. Use `Статус` for the result. If the bot reports a truncated check, request older messages with `!история 100` in the affected room. |
+| `sync.outbox_ttl_seconds` | No | Seconds to keep unsent operations (1–86400). Zero keeps the legacy in-memory queue. Requires `manual_portals`, `bridge.encryption.require` and a crypto passphrase. Restart the bridge after changing this setting. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
 | `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption. |
@@ -249,6 +250,10 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
 
 With `bridge.encryption.require`, use a private encrypted room with the bot. With `sync.encrypted_ghosts` disabled, the bot labels group messages without using the sender quota. Plain messages and stickers from Matrix are ignored. Failed encryption or unexpected recipients block delivery without a plaintext retry. Attachments are encrypted before upload and separate video thumbnails are omitted. Room names, avatars and membership remain Matrix state. This protects the Matrix leg only. Device trust still follows `min_trust_level`. Test with Go 1.25 as in the Dockerfile. A two-client test with Go 1.27 and mautrix-go 0.29.0 failed to deliver session keys.
+
+The persistent outbox encrypts text, replies, edits, reactions and locations until a send attempt begins. Photos, files and voice require a live connection. The bridge clears the payload before sending and keeps the outcome for about a day. Missing acknowledgements trigger a warning without an automatic retry.
+
+Use `!доставка` in a portal or reply with it to a specific outgoing message. Confirmation indicates MAX accepted the operation. It does not imply the recipient read it.
 
 ### CLI Flags & Environment Variables
 

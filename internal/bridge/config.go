@@ -43,6 +43,7 @@ type SyncConfig struct {
 	IsolateContacts        bool `yaml:"isolate_contacts,omitempty"`
 	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
 	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
+	OutboxTTLSeconds       int  `yaml:"outbox_ttl_seconds,omitempty"`
 	CatchupLimit           int  `yaml:"catchup_limit,omitempty"`
 	ManualPortals          bool `yaml:"manual_portals,omitempty"`
 	LazyGhosts             bool `yaml:"lazy_ghosts,omitempty"`
@@ -239,6 +240,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.DisconnectNoticeDelay = 30 * time.Second
 	cfg.Bridge.MaxVideoSizeMB = 50
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
+	cfg.Sync.OutboxTTLSeconds = 0
 	cfg.Sync.CatchupLimit = 0
 	cfg.Sync.ManualPortals = false
 	cfg.Bridge.Encryption.Require = false
@@ -269,6 +271,9 @@ func LoadConfig(path string) error {
 
 	if enc := cfg.Bridge.Encryption; enc.Require && (!enc.Allow || !enc.Default || enc.IsKeySharingAllowed()) {
 		return fmt.Errorf("bridge.encryption.require needs allow and default enabled and allow_key_sharing disabled")
+	}
+	if n := cfg.Sync.OutboxTTLSeconds; n < 0 || n > 86400 || (n > 0 && (!cfg.Sync.ManualPortals || !cfg.Bridge.Encryption.Require || isPlaceholderSecret(cfg.ResolveCryptoPassphrase()))) {
+		return fmt.Errorf("sync.outbox_ttl_seconds must be 0..86400 and requires manual_portals, encryption.require and a crypto passphrase when enabled")
 	}
 	if n := cfg.Sync.CatchupLimit; n < 0 || n > 500 || (n > 0 && (!cfg.Sync.ManualPortals || !cfg.Bridge.Encryption.Require)) {
 		return fmt.Errorf("sync.catchup_limit must be 0..500 and requires manual_portals and encryption.require when enabled")

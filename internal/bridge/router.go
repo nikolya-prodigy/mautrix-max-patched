@@ -666,6 +666,14 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		isAuthed := user.IsAuthed
 		user.mu.RUnlock()
 
+		if !isImage && !isFile && strings.EqualFold(strings.TrimSpace(cleanMatrixReplyBody(body)), "!доставка") {
+			if AppConfig.Sync.OutboxTTLSeconds > 0 {
+				sendEncryptedNotice(ctx, evt.RoomID, user.deliveryStatus(evt.RoomID, targetChatID, extractMatrixReplyTarget(evt)))
+			} else {
+				sendEncryptedNotice(ctx, evt.RoomID, "Отчёты об отправке отключены.")
+			}
+			return
+		}
 		if handleButtonCommand(ctx, user, evt, targetChatID, body) {
 			return
 		}

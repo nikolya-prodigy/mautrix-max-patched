@@ -64,6 +64,7 @@ func (u *User) expireSession(client *maxgo.Client) {
 		return
 	}
 	u.stopClientLocked()
+	u.cancelPending(0)
 	u.IsAuthed = false
 	u.Token = ""
 	room, phone := u.ControlRoomID, u.Phone

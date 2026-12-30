@@ -65,7 +65,7 @@ func (c *Client) SendMessageWithAttachesCID(chatID int64, cid int64, text string
 			Attaches: attaches,
 		},
 	}
-	return cid, c.SendPacket(0, OpcodeSendMessage, payload)
+	return cid, c.sendOutbound(OpcodeSendMessage, payload)
 }
 
 // SendMessageWithReply sends a text message replying to replyToMaxMsgID (Opcode 64).
@@ -93,18 +93,10 @@ func (c *Client) SendMessageWithReplyCID(chatID int64, cid int64, text string, r
 	if cid == 0 {
 		cid = c.NextCID()
 	}
-	payload := map[string]interface{}{
-		"chatId": chatID,
-		"message": map[string]interface{}{
-			"text": text,
-			"cid":  NewMaxID(cid),
-			"link": map[string]interface{}{
-				"messageId": NewMaxID(replyToMaxMsgID),
-				"type":      "REPLY",
-			},
-		},
-	}
-	return cid, c.SendPacket(0, OpcodeSendMessage, payload)
+	payload := SendMessagePayload{ChatID: chatID, Message: MessageBody{
+		Text: text, CID: NewMaxID(cid), Link: map[string]any{"messageId": NewMaxID(replyToMaxMsgID), "type": "REPLY"},
+	}}
+	return cid, c.sendOutbound(OpcodeSendMessage, payload)
 }
 
 // EditMessage edits an existing message in MAX (Opcode 67).
@@ -132,7 +124,7 @@ func (c *Client) EditMessageCID(chatID int64, cid int64, maxMsgID int64, text st
 		"messageId": NewMaxID(maxMsgID),
 		"text":      text,
 	}
-	return cid, c.SendPacket(0, OpcodeEditMessage, payload)
+	return cid, c.sendOutbound(OpcodeEditMessage, payload)
 }
 
 // GetMessages requests up to count historical messages preceding fromMsgID (Opcode 49).
