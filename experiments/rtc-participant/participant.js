@@ -1,9 +1,10 @@
-import { selectPeer } from "./scope.js";
+import { ownerDeclined, selectPeer } from "./scope.js";
 import { createClient } from "matrix-js-sdk";
 import { Room, RoomEvent, BaseKeyProvider, Track } from "livekit-client";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const report = window.probeReport;
 window.run = async (opts) => {
+  if (window.finished) return false;
   const { accessToken, baseUrl, deviceId, userId, owner, service, roomId } =
     opts;
   let step = "matrix",
@@ -12,6 +13,9 @@ window.run = async (opts) => {
     ac,
     ring,
     monitor,
+    deadline,
+    closing,
+    notificationId,
     done = false,
     seen = false,
     ready = false,
@@ -25,22 +29,43 @@ window.run = async (opts) => {
     userId,
     disableVoip: true,
   });
-  window.finish = async () => {
-    if (done) return;
-    done = true;
+  const abort = new AbortController();
+  const checkpoint = () => {
+    if (done || window.finished) throw Error("cancelled");
+  };
+  // Signal the page immediately, even while the runner awaits window.run().
+  // Every caller waits for the same leave operation before closing Chromium.
+  window.finish = () => {
+    if (closing) return closing;
+    window.finished = done = true;
+    ready = false;
+    clearTimeout(deadline);
     clearInterval(monitor);
     clearInterval(ring);
-    await ac?.close().catch(() => {});
-    if (lk) await lk.disconnect().catch(() => {});
-    if (session?.isJoined()) await session.leave(3500).catch(() => {});
-    client.stopClient();
-    await report("stopped");
+    abort.abort();
+    closing = (async () => {
+      const tasks = [];
+      if (session?.isJoined()) {
+        tasks.push(session.leave(3500).then(
+          (ok) => report(ok ? "left rtc" : "leave unconfirmed"),
+          () => report("leave unconfirmed"),
+        ));
+      }
+      if (ac) tasks.push(ac.close());
+      if (lk) tasks.push(lk.disconnect());
+      await Promise.allSettled(tasks);
+      client.stopClient();
+      await report("stopped");
+    })();
+    return closing;
   };
   try {
     await client.initRustCrypto({ useIndexedDB: true });
+    checkpoint();
     await client.startClient({ initialSyncLimit: 0 });
-    for (let i = 0; i < 150 && !client.isInitialSyncComplete(); i++)
+    for (let i = 0; i < 150 && !done && !client.isInitialSyncComplete(); i++)
       await pause(150);
+    checkpoint();
     const room = client.getRoom(roomId);
     if (!room || !room.currentState.getStateEvents("m.room.encryption", ""))
       throw Error("room");
@@ -55,6 +80,7 @@ window.run = async (opts) => {
     )
       throw Error("members");
     await report("encrypted room ready");
+    checkpoint();
     session = client.matrixRTC.getRoomSession(room);
     const identity = userId + ":" + deviceId;
     class Keys extends BaseKeyProvider {
@@ -89,16 +115,19 @@ window.run = async (opts) => {
     });
     step = "openid";
     const openid_token = await client.getOpenIdToken();
+    checkpoint();
     step = "jwt";
     const res = await fetch(service + "/sfu/get", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ room: roomId, openid_token, device_id: deviceId }),
       redirect: "error",
+      signal: abort.signal,
     });
     await report("jwt status " + res.status);
     if (!res.ok) throw Error("jwt");
     const { url, jwt } = await res.json();
+    checkpoint();
     if (new URL(url).protocol !== "wss:") throw Error("transport");
     step = "livekit";
     // Optional local route to a self-hosted LiveKit server behind the same NAT.
@@ -149,12 +178,14 @@ window.run = async (opts) => {
         report("remote audio encrypted " + Boolean(pub.isEncrypted));
     });
     await lk.setE2EEEnabled(true);
+    checkpoint();
     await lk.connect(url, jwt, {
       autoSubscribe: false,
       peerConnectionTimeout: 18000,
     });
     if (lk.localParticipant.identity !== identity) throw Error("identity");
     await report("livekit connected");
+    checkpoint();
     step = "membership";
     if (opts.ring) {
       if (
@@ -164,9 +195,13 @@ window.run = async (opts) => {
         lk.remoteParticipants.size
       )
         throw Error("busy");
-      session.once("did_send_call_notification", () => report("ring sent"));
-      setTimeout(() => {
-        if (!seen) window.finished = true;
+      session.once("did_send_call_notification", ({ event_id }) => {
+        if (done) return;
+        notificationId = event_id;
+        report("ring sent");
+      });
+      deadline = setTimeout(() => {
+        if (!seen) void window.finish();
       }, 55000);
     }
     session.join(
@@ -190,13 +225,15 @@ window.run = async (opts) => {
     );
     for (
       let i = 0;
-      i < 120 && !session.memberships.some((m) => m.userId === userId);
+      i < 120 && !done && !session.memberships.some((m) => m.userId === userId);
       i++
     )
       await pause(150);
+    checkpoint();
     if (!session.memberships.some((m) => m.userId === userId))
       throw Error("membership");
     await report("membership published");
+    checkpoint();
     let prev = "",
       leaves = 0;
     async function publish() {
@@ -204,6 +241,7 @@ window.run = async (opts) => {
       started = true;
       ac = new AudioContext({ sampleRate: 48000 });
       await ac.resume();
+      checkpoint();
       const dest = ac.createMediaStreamDestination();
       const tone = () => {
         if (!ready || done) return;
@@ -229,11 +267,13 @@ window.run = async (opts) => {
         dest.stream.getAudioTracks()[0],
         { source: Track.Source.Microphone, dtx: false },
       );
+      checkpoint();
       if (!pub.isEncrypted) {
         window.finished = true;
         return;
       }
       await report("synthetic track encrypted");
+      checkpoint();
       tone();
       ring = setInterval(tone, 6000);
     }
@@ -271,6 +311,11 @@ window.run = async (opts) => {
         prev = state;
       }
       if (other || p) seen = true;
+      if (!seen && ownerDeclined(room, owner, notificationId)) {
+        report("owner declined");
+        void window.finish();
+        return;
+      }
       if (seen && !other && !p) {
         if (++leaves > 5) window.finished = true;
       } else leaves = 0;
@@ -291,6 +336,7 @@ window.run = async (opts) => {
     }, 1000);
     return true;
   } catch (e) {
+    if (done) return false;
     await report(
       "failed " +
         step +

@@ -101,15 +101,12 @@ const server = http.createServer((req, res) => {
 });
 server.listen(48193, "127.0.0.1");
 await once(server, "listening");
-let browser,
-  page,
-  stop = false;
-process.on("SIGTERM", () => {
-  stop = true;
-});
-process.on("SIGINT", () => {
-  stop = true;
-});
+let browser, page;
+const stop = new AbortController();
+const requestStop = () => stop.abort();
+process.on("SIGTERM", requestStop);
+process.on("SIGINT", requestStop);
+const stopped = once(stop.signal, "abort").then(() => false);
 try {
   browser = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome-stable",
@@ -131,18 +128,30 @@ try {
   await page.waitForFunction(() => typeof window.run === "function", null, {
     timeout: 5000,
   });
-  const ok = await page.evaluate((opts) => window.run(opts), config);
-  if (!ok) throw Error("not ready");
+  const ok = !stop.signal.aborted && await Promise.race([
+    page.evaluate((opts) => window.run(opts), config),
+    stopped,
+  ]);
+  if (!ok && !stop.signal.aborted) throw Error("not ready");
   const start = Date.now();
   while (
-    !stop &&
+    !stop.signal.aborted &&
     Date.now() - start < 20 * 60000 &&
     !(await page.evaluate(() => window.finished))
   )
-    await delay(1000);
+    await delay(500, undefined, { signal: stop.signal }).catch((e) => {
+      if (e.name !== "AbortError") throw e;
+    });
 } finally {
   try {
-    await page?.evaluate(() => window.finish?.());
+    // Bound shutdown if a transport hangs. The SDK's leave timeout is 3.5 s.
+    await Promise.race([
+      page?.evaluate(() => {
+        window.finished = true;
+        return window.finish?.();
+      }),
+      delay(5500, undefined, { ref: false }),
+    ]);
   } catch {}
   await browser?.close();
   server.close();

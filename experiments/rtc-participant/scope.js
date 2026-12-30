@@ -28,3 +28,22 @@ export function selectPeer(members, participants, { owner, userId, deviceId }) {
     count: matches.length,
   };
 }
+
+// The SDK indexes a decline by the exact outgoing notification, not the
+// room or the membership event. A pre-existing decline must not end a new ring.
+export function ownerDeclined(room, owner, notificationId) {
+  if (!notificationId || !owner) return false;
+  const type = "org.matrix.msc4310.rtc.decline";
+  const indexed = room.getUnfilteredTimelineSet().relations
+    .getChildEventsForEvent(notificationId, "m.reference", type);
+  const matches = (event) => {
+    const relation = event?.getContent()?.["m.relates_to"];
+    return event?.getSender() === owner &&
+      event.getRoomId() === room.roomId &&
+      event.getType() === type &&
+      relation?.rel_type === "m.reference" &&
+      relation.event_id === notificationId;
+  };
+  if (indexed?.getRelations().some(matches)) return true;
+  return matches(room._unstable_getKeyedStickyEvent?.(owner, type, notificationId));
+}
