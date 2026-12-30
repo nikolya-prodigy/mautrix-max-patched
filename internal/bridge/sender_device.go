@@ -43,14 +43,21 @@ func (cfg EncryptionConfig) signedRoom(room id.RoomID, owner id.UserID) bool {
 	return room != "" && owner != "" && cfg.Require && (cfg.SignedSenderDMs || cfg.SignedSenderRoom == string(room)) && cfg.SignedSenderOwner == string(owner)
 }
 
-// A shared Matrix account may also be a member of a group. Only the
-// approved contact in this owner's linked DM can use its signed device.
+func (cfg EncryptionConfig) signedGroupsFor(owner id.UserID) bool {
+	return cfg.Require && cfg.SignedSenderGroups && owner != "" && cfg.SignedSenderOwner == string(owner)
+}
+
+// Profile bindings never grant permission in another room, even when a
+// contact shares one Matrix identity across several portals and owners.
 func (cfg EncryptionConfig) signedContact(room id.RoomID, owner, ghost id.UserID) bool {
-	if !cfg.signedRoom(room, owner) {
+	p, ok := senderProfiles.Load(portalSender{room, ghost})
+	if !ok || room == "" || p.owner != owner {
 		return false
 	}
-	p, ok := senderProfiles.Load(portalSender{room, ghost})
-	return ok && p.direct && p.owner == owner
+	if p.direct {
+		return cfg.signedRoom(room, owner)
+	}
+	return cfg.signedGroupsFor(owner)
 }
 
 func prepareSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) error {
@@ -79,13 +86,78 @@ func linkedSenderDM(ctx context.Context, room id.RoomID, owner id.UserID) bool {
  WHERE receiver_mxid=$1 AND room_id=$2 AND chat_type='DIALOG' AND chat_id>0 AND NOT ignored)`, owner, room).Scan(&linked) == nil && linked
 }
 
+// A relay over the group limit is sent by the bot. Its outbound session
+// must also be shared only with the owner, not the virtual participants.
+func (cfg EncryptionConfig) ownerOnlyPortal(ctx context.Context, room id.RoomID, owner id.UserID) (bool, error) {
+	dm, group := cfg.signedRoom(room, owner), cfg.signedGroupsFor(owner)
+	if !dm && !group {
+		return false, nil
+	}
+	if globalDB == nil {
+		return false, errors.New("missing portal store")
+	}
+	var linked bool
+	err := globalDB.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM portals
+ WHERE receiver_mxid=$1 AND room_id=$2 AND NOT ignored AND
+ (($3 AND chat_type='DIALOG' AND chat_id>0) OR ($4 AND chat_type IN ('GROUP','CHAT') AND chat_id<0)))`, owner, room, dm, group).Scan(&linked)
+	return linked, err
+}
+
 func loadSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) (*senderDevice, error) {
 	if !AppConfig.Sync.EncryptedGhosts || !AppConfig.Bridge.Encryption.signedContact(room, owner, ghost) || ghost.Homeserver() != as.HomeserverDomain || parseGhostTargetID(ghost) <= 0 || cryptoHelper == nil {
 		return nil, errors.New("invalid signed sender scope")
 	}
-	if !linkedSenderDM(ctx, room, owner) {
-		return nil, errors.New("no linked DM for sender")
+	p, ok := senderProfiles.Load(portalSender{room, ghost})
+	if !ok || p.owner != owner {
+		return nil, errors.New("missing sender binding")
 	}
+	if p.direct {
+		if !linkedSenderDM(ctx, room, owner) {
+			return nil, errors.New("no linked DM for sender")
+		}
+	} else if !linkedGroupSender(ctx, room, owner, ghost) {
+		return nil, errors.New("no approved group sender")
+	}
+	return senderDeviceFor(ctx, ghost)
+}
+
+// Recheck the persistent approval even on a cache hit. Neither this query
+// nor preparation may allocate a group slot or create a Matrix user.
+func linkedGroupSender(ctx context.Context, room id.RoomID, owner, ghost id.UserID) bool {
+	limit := AppConfig.Sync.GroupSenderLimit
+	uid := parseGhostTargetID(ghost)
+	if globalDB == nil || as == nil || limit == nil || !AppConfig.Bridge.Encryption.signedGroupsFor(owner) || uid <= 0 || uid == MaxSystemBotUserID || getGhostMXID(uid) != ghost {
+		return false
+	}
+	var viewer, cid int64
+	err := globalDB.db.QueryRowContext(ctx, `SELECT u.max_viewer_id,p.chat_id FROM portals p
+ JOIN users u ON u.mxid=p.receiver_mxid
+ JOIN max_group_senders s ON s.receiver_mxid=p.receiver_mxid AND s.chat_id=p.chat_id
+ JOIN max_ghost_refs r ON r.receiver_mxid=p.receiver_mxid AND r.chat_id=p.chat_id AND r.room_id=p.room_id AND r.user_id=s.user_id AND r.kind='join'
+ WHERE p.receiver_mxid=$1 AND p.room_id=$2 AND s.user_id=$3 AND p.chat_id<0
+ AND p.chat_type IN ('GROUP','CHAT') AND NOT p.ignored AND u.is_authed`, owner, room, uid).Scan(&viewer, &cid)
+	if err != nil || viewer <= 0 || viewer == uid {
+		return false
+	}
+	n, err := groupLimit(ctx, globalDB.db, owner, viewer, cid, *limit)
+	return err == nil && n != 0
+}
+
+// Called only after checking the unique human recipient and current joined
+// membership. Loading a device must not seed the live sender profile cache.
+func prepareJoinedGroupDevice(ctx context.Context, room id.RoomID, owner, ghost id.UserID) error {
+	unlock := acquireKeyedMutex(&senderDeviceLocks, string(ghost))
+	defer unlock()
+	if cryptoHelper == nil || !AppConfig.Sync.EncryptedGhosts || !linkedGroupSender(ctx, room, owner, ghost) || !as.StateStore.IsInRoom(ctx, room, ghost) {
+		return errors.New("group sender not ready")
+	}
+	_, err := senderDeviceFor(ctx, ghost)
+	return err
+}
+
+// Caller holds the lock for this Matrix identity. Devices are per account,
+// while outbound sessions and recipient snapshots are per room.
+func senderDeviceFor(ctx context.Context, ghost id.UserID) (*senderDevice, error) {
 	d, ok := signedDevices.Load(ghost)
 	if !ok {
 		bot := cryptoHelper.Machine()

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -78,7 +79,7 @@ func uploadSenderPhoto(ctx context.Context, source string) id.ContentURIString {
 
 // Upgrade only previously reserved, joined senders. Do not enumerate MAX
 // group members, reserve slots, register users or bring back departed users.
-func (u *User) fillMissingSenderPhotos(ctx context.Context) {
+func (u *User) refreshJoinedGroupSenders(ctx context.Context) {
 	if !AppConfig.Sync.EncryptedGhosts || !AppConfig.Bridge.Encryption.Require || AppConfig.Sync.GroupSenderLimit == nil || u.DB == nil || as == nil || as.BotClient().Crypto == nil {
 		return
 	}
@@ -131,19 +132,27 @@ func (u *User) fillMissingSenderPhotos(ctx context.Context) {
 			continue
 		}
 		unlock := acquireKeyedMutex(&senderSetupLocks, string(t.room))
-		u.fillSenderPhoto(ctx, t.cid, t.uid, t.room, viewer)
+		u.refreshJoinedGroupSender(ctx, t.cid, t.uid, t.room, viewer)
 		unlock()
 	}
 }
 
-func (u *User) fillSenderPhoto(ctx context.Context, cid, uid int64, room id.RoomID, viewer int64) {
+func (u *User) refreshJoinedGroupSender(ctx context.Context, cid, uid int64, room id.RoomID, viewer int64) {
 	owner, err := requiredRoomRecipient(ctx, room)
 	if err != nil || owner != u.MXID {
 		return
 	}
 	ghost := getGhostMXID(uid)
 	member, err := as.StateStore.TryGetMember(ctx, room, ghost)
-	if err != nil || member == nil || member.Membership != event.MembershipJoin || member.AvatarURL != "" {
+	if err != nil || member == nil || member.Membership != event.MembershipJoin {
+		return
+	}
+	if AppConfig.Bridge.Encryption.signedGroupsFor(owner) {
+		if err := prepareJoinedGroupDevice(ctx, room, owner, ghost); err != nil {
+			log.Print("[Signed sender] Group device preparation failed")
+		}
+	}
+	if member.AvatarURL != "" {
 		return
 	}
 	info := u.groupContact(ctx, uid, viewer)

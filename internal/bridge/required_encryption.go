@@ -136,7 +136,14 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 	// The default helper shares with every joined device. When sender devices
 	// are enabled, only the room owner needs the bot's outgoing session.
 	cfg := AppConfig.Bridge.Encryption
-	if cryptoHelper != nil && cfg.signedRoom(room, recipient) && sender.UserID == as.BotMXID() && linkedSenderDM(ctx, room, recipient) {
+	var ownerOnly bool
+	if cryptoHelper != nil && sender.UserID == as.BotMXID() {
+		ownerOnly, err = cfg.ownerOnlyPortal(ctx, room, recipient)
+		if err != nil {
+			return nil, fmt.Errorf("read encrypted portal scope: %w", err)
+		}
+	}
+	if ownerOnly {
 		enc, err = encryptForOwner(ctx, cryptoHelper.Machine(), room, recipient, typ, content)
 	} else {
 		enc, err = cli.Crypto.Encrypt(ctx, room, typ, content)

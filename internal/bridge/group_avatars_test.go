@@ -137,13 +137,13 @@ func TestGroupSenderRoomPhoto(t *testing.T) {
 	}
 	hasPhoto.Store(false)
 	present.Store(false)
-	u.fillMissingSenderPhotos(ctx)
+	u.refreshJoinedGroupSenders(ctx)
 	if joins.Load() != 1 || requests.Load() != 1 {
 		t.Fatal("rejoined departed member")
 	}
 	present.Store(true)
-	u.fillMissingSenderPhotos(ctx)
-	u.fillMissingSenderPhotos(ctx)
+	u.refreshJoinedGroupSenders(ctx)
+	u.refreshJoinedGroupSenders(ctx)
 	if registrations.Load() != 1 || joins.Load() != 2 || uploads.Load() != 2 || invites.Load() != 1 || requests.Load() != 2 {
 		t.Fatalf("backfill: registrations %d joins %d uploads %d invites %d requests %d", registrations.Load(), joins.Load(), uploads.Load(), invites.Load(), requests.Load())
 	}

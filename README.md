@@ -233,6 +233,10 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.encryption.passphrase` | If E2EE | Passphrase for the Megolm crypto store (or set via `CRYPTO_PASSPHRASE`) |
 | `bridge.encryption.min_trust_level` | No | Minimum trust level: `unverified`, `cross-signed-untrusted`, `cross-signed-tofu`, `cross-signed-verified`, `verified` |
 | `bridge.encryption.allow_key_sharing` | No | Respond to `m.room_key_request` from other devices (default `false`) |
+| `bridge.encryption.signed_sender_owner` | No | Matrix ID of the portal owner. Requires `sync.encrypted_ghosts`, mandatory encryption and disabled key requests. |
+| `bridge.encryption.signed_sender_dms` | No | Use signed sender devices for this owner's linked DMs. |
+| `bridge.encryption.signed_sender_groups` | No | Use signed devices for approved authors in this owner's linked groups. No roster import. Extra authors are relayed by the bot with attribution. Turning this off keeps existing device keys. |
+| `bridge.encryption.signed_sender_room` | No | A single DM room ID for testing. Mutually exclusive with the two switches above. |
 | `bridge.encryption.require` | No | Require Megolm for relayed Matrix messages and notices. Set `allow` and `default` to true and disable key sharing. Default false. |
 | `bridge.avatar_badge` | No | Overlay MAX badge on bridged room avatars (default `true`) |
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
@@ -242,7 +246,7 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.outbox_ttl_seconds` | No | Seconds to keep unsent operations (1–86400). Zero keeps the legacy in-memory queue. Requires `manual_portals`, `bridge.encryption.require` and a crypto passphrase. Restart the bridge after changing this setting. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
-| `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption. |
+| `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption by default. |
 | `sync.group_sender_limit` | No | Optional quota of distinct sender ghosts per login and group. Reservations persist across reopening. Additional authors use labeled bot messages. Set 0 for bot only. Requires manual portals. |
 | `sync.track_ghost_usage` | No | Record contact, owner and room IDs for optional cleanup checks. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |

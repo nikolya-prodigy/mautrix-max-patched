@@ -131,12 +131,26 @@ func TestSignedSenderConfigReload(t *testing.T) {
 	const owner = "    signed_sender_owner: '@alice:test'\n"
 	const room = "    signed_sender_room: '!a:test'\n"
 	const dms = "    signed_sender_dms: true\n"
-	for _, input := range []string{owner, room, dms, owner + room + dms, owner + room + "    allow_key_sharing: true\n"} {
+	const groups = "    signed_sender_groups: true\n"
+	for _, input := range []string{owner, room, dms, groups, owner + groups + room, owner + groups + "    allow_key_sharing: true\n", owner + room + dms, owner + room + "    allow_key_sharing: true\n"} {
 		if load(input) == nil {
 			t.Fatal("invalid scope accepted")
 		}
 	}
-	if err := load(dms + owner); err != nil {
+	if err := load(groups + owner); err != nil || !AppConfig.Bridge.Encryption.SignedSenderGroups || AppConfig.Bridge.Encryption.SignedSenderDMs {
+		t.Fatal("group-only scope", err)
+	}
+	if err := load(groups + dms + owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveConfig(""); err != nil {
+		t.Fatal(err)
+	}
+	AppConfig = Config{}
+	if err := ReloadConfig(); err != nil || !AppConfig.Bridge.Encryption.SignedSenderGroups || !AppConfig.Bridge.Encryption.SignedSenderDMs {
+		t.Fatal("lost combined scope", err)
+	}
+	if err := load(dms + owner); err != nil || AppConfig.Bridge.Encryption.SignedSenderGroups {
 		t.Fatal(err)
 	}
 	if err := load(room + owner); err != nil {
@@ -177,5 +191,89 @@ func TestSignedContactScope(t *testing.T) {
 		if cfg.signedContact(tc.room, tc.user, contact) {
 			t.Error("missing sender binding accepted")
 		}
+	}
+}
+
+func TestSignedGroupSenderBinding(t *testing.T) {
+	ctx := t.Context()
+	limit := 1
+	u, _ := setupSyncPolicyTest(t, SyncConfig{ManualPortals: true, EncryptedGhosts: true, TrackGhostUsage: true, IsolateContacts: true, GroupSenderLimit: &limit})
+	u.DB = initTestDB(t)
+	globalDB = u.DB
+	cfg := EncryptionConfig{Require: true, Allow: true, SignedSenderGroups: true, SignedSenderOwner: string(u.MXID)}
+	AppConfig.Bridge.Encryption = cfg
+	const room id.RoomID = "!group:example.test"
+	const dm id.RoomID = "!direct:example.test"
+	const uid int64 = 701
+	ghost := getGhostMXID(uid)
+	groupKey := portalSender{room, ghost}
+	dmKey := portalSender{dm, ghost}
+	t.Cleanup(func() {
+		senderProfiles.Delete(groupKey)
+		senderProfiles.Delete(dmKey)
+		DeleteRoomChatIDMapping(room)
+		DeleteRoomChatIDMapping(dm)
+	})
+	if err := u.DB.SaveUser(&DBUser{MXID: u.MXID, IsAuthed: true, MaxViewerID: u.MaxViewerID}); err != nil {
+		t.Fatal(err)
+	}
+	u.PortalRooms[-7], u.PortalChatTypes[-7] = room, "GROUP"
+	u.PortalRooms[700], u.PortalChatTypes[700] = dm, "DIALOG"
+	u.SavePortal(-7)
+	u.SavePortal(700)
+	senderProfiles.Store(groupKey, portalProfile{owner: u.MXID})
+	senderProfiles.Store(dmKey, portalProfile{owner: u.MXID, direct: true})
+	if !cfg.signedContact(room, u.MXID, ghost) || cfg.signedContact(dm, u.MXID, ghost) || cfg.signedContact(room, "@bob:example.test", ghost) {
+		t.Fatal("group scope crossed a room or owner")
+	}
+	if got, err := cfg.ownerOnlyPortal(ctx, room, u.MXID); !got || err != nil {
+		t.Fatal("bot would share with ghosts", err)
+	}
+	if got, err := cfg.ownerOnlyPortal(ctx, dm, u.MXID); got || err != nil {
+		t.Fatal("DM scope widened", err)
+	}
+	cfg.SignedSenderDMs = true
+	AppConfig.Bridge.Encryption = cfg
+	if !cfg.signedContact(room, u.MXID, ghost) || !cfg.signedContact(dm, u.MXID, ghost) {
+		t.Fatal("shared ghost lost a room binding")
+	}
+	allowed := func(want bool) {
+		t.Helper()
+		if got := linkedGroupSender(ctx, room, u.MXID, ghost); got != want {
+			t.Fatalf("authorized=%v expected=%v", got, want)
+		}
+	}
+	allowed(false)
+	if ok, _ := u.claimGroupSender(ctx, -7, uid, room); !ok {
+		t.Fatal("initial slot")
+	}
+	allowed(false) // a reservation alone is not a join
+	u.DB.recordGhostJoin(uid, room)
+	allowed(true)
+	if ok, _ := u.claimGroupSender(ctx, -7, uid+1, room); ok {
+		t.Fatal("exceeded group limit")
+	}
+	u.DB.recordGhostJoin(uid+1, room)
+	if linkedGroupSender(ctx, room, u.MXID, getGhostMXID(uid+1)) || linkedGroupSender(ctx, dm, u.MXID, ghost) || linkedGroupSender(ctx, room, "@bob:example.test", ghost) || linkedGroupSender(ctx, room, u.MXID, "@max_701:elsewhere") {
+		t.Fatal("unapproved sender")
+	}
+	for _, kind := range []string{"CHANNEL", "BROADCAST", "DIALOG", "CHAT"} {
+		u.PortalChatTypes[-7] = kind
+		u.SavePortal(-7)
+		allowed(kind == "CHAT")
+	}
+	if _, err := u.DB.db.Exec(`INSERT INTO max_group_sender_limits(receiver_mxid,viewer_id,chat_id,sender_limit) VALUES($1,$2,-7,0)`, u.MXID, u.MaxViewerID); err != nil {
+		t.Fatal(err)
+	}
+	allowed(false)
+	if _, err := u.DB.db.Exec("UPDATE max_group_sender_limits SET sender_limit=-1"); err != nil {
+		t.Fatal(err)
+	}
+	allowed(true)
+	u.PortalIgnored[-7] = true
+	u.SavePortal(-7)
+	allowed(false)
+	if got, err := cfg.ownerOnlyPortal(ctx, room, u.MXID); got || err != nil {
+		t.Fatal("ignored room still active", err)
 	}
 }
