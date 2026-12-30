@@ -317,7 +317,6 @@ func handleOpcodeContacts(ctx context.Context, u *User, pkt *maxgo.Packet) {
 							return
 						}
 					}
-					log.Printf("[Opcode 32 Debug] Found 1-on-1 match: dialogCID=%d, mappedUID=%d, name=%q avURL=%q isBot=%v", dialogCID, mappedUID, name, avURL, contactIsBot)
 
 					if u != nil {
 						u.mu.Lock()

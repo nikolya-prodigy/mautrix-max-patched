@@ -148,9 +148,9 @@ func generatePhotoPreview(data []byte) (previewData []byte, width int, height in
 	}
 
 	cmd := exec.Command(cwebpBin, "-q", "30", "-resize", "32", "32", tmpPNG.Name(), "-o", tmpWebP)
-	out, err := cmd.CombinedOutput()
+	err = cmd.Run()
 	if err != nil {
-		log.Printf("[Photo Preview ERROR] %s failed: %v, output: %s", cwebpBin, err, string(out))
+		log.Printf("[Photo Preview ERROR] Conversion failed (%T)", err)
 		return nil, width, height, err
 	}
 

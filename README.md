@@ -475,6 +475,7 @@ go test -race -count=1 ./...
 
 ## Documentation
 
+- [MAX backup checks and Proxmox recovery (Russian)](docs/recovery-proxmox.ru.md)
 - [System Architecture](docs/architecture.md) — component diagram, multi-tenancy, database schema, E2EE & caching design.
 - [MAX Binary Protocol Specification](docs/protocol.md) — framing layout, MsgPack Ext 1, LZ4 compression, opcode overview.
 - [MAX Protocol Reverse Engineering Notes](docs/reverse-engineering.md) — detailed protocol findings, media flows, edge cases.

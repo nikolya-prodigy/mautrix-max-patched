@@ -34,16 +34,22 @@ func (w stdLogBridge) Write(p []byte) (int, error) {
 	if msg == "" {
 		return len(p), nil
 	}
-	upper := strings.ToUpper(msg)
+	source, body, ok := strings.Cut(msg, ": ")
+	if !ok || !sourceLine.MatchString(source) {
+		source, body = "", msg
+	}
+	upper := strings.ToUpper(body)
+	level := zerolog.InfoLevel
 	switch {
 	case strings.Contains(upper, "[DEBUG]") || strings.Contains(upper, "[DIAGNOSTIC]") || strings.Contains(upper, "PACKET DUMP"):
-		w.logger.Debug().Msg(msg)
-	case strings.Contains(upper, "FATAL") || strings.Contains(upper, "PANIC") || strings.Contains(upper, "ERROR]"):
-		w.logger.Error().Msg(msg)
-	case strings.Contains(upper, "WARN"):
-		w.logger.Warn().Msg(msg)
-	default:
-		w.logger.Info().Msg(msg)
+		level = zerolog.DebugLevel
+	case strings.Contains(upper, "FATAL") || strings.Contains(upper, "PANIC") || strings.Contains(upper, "ERROR]") || strings.HasPrefix(upper, "FAILED") || strings.HasPrefix(upper, "[MAIN] FAILED"):
+		level = zerolog.ErrorLevel
+	case strings.Contains(upper, "WARN") || strings.Contains(upper, "FAILED") || strings.Contains(upper, "COULD NOT"):
+		level = zerolog.WarnLevel
+	}
+	if level >= w.logger.GetLevel() {
+		safeEvent(w.logger, level, source).Msg(diagnostic(source, body))
 	}
 	return len(p), nil
 }
@@ -69,8 +75,8 @@ func Setup(levelStr, format string) zerolog.Logger {
 
 	logger := zerolog.New(out).Level(lvl).With().Timestamp().Logger()
 
-	log.SetFlags(0)
+	log.SetFlags(log.Lshortfile)
 	log.SetOutput(stdLogBridge{logger: logger})
 
-	return logger
+	return zerolog.New(sdkWriter{out: logger}).Level(lvl).With().Caller().Logger()
 }
