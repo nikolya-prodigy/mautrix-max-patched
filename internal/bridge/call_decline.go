@@ -38,16 +38,17 @@ func recentCallTime(raw any) bool {
 // One short-lived action per login. All mutable fields are protected by u.mu.
 // There is intentionally no lookup by caller name, chat number or "last call".
 type pendingCall struct {
-	conversation string
-	viewer, peer int64
-	client       *maxgo.Client
-	room         id.RoomID
-	notice       id.EventID
-	ctx          context.Context
-	cancel       context.CancelFunc
-	decline      func(context.Context) error
-	claimed      bool
-	ringProbe    bool
+	conversation  string
+	viewer, peer  int64
+	client        *maxgo.Client
+	room          id.RoomID
+	notice        id.EventID
+	ctx           context.Context
+	cancel        context.CancelFunc
+	decline       func(context.Context) error
+	claimed       bool
+	ringProbe     bool
+	portalService string
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -137,6 +138,7 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 			return nil
 		}
 		p.ringProbe = true
+		p.portalService = AppConfig.MAX.PortalRingService
 		u.ringProbeUsed = true
 	} else {
 		p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
@@ -157,7 +159,7 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 
 func (u *User) clearPendingCallLocked() {
 	if p := u.pendingCall; p != nil {
-		if p.ringProbe && p.notice != "" {
+		if p.ringProbe && (p.notice != "" || p.portalService != "") {
 			callProbeLog.Print("ring=stop")
 		}
 		u.pendingCall = nil
@@ -176,17 +178,13 @@ func (u *User) finishCall(p *pendingCall) {
 func (u *User) bindCall(p *pendingCall, notice id.EventID) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.pendingCall == p && p.notice == "" && notice != "" && p.ctx.Err() == nil {
+	if p.portalService == "" && u.pendingCall == p && p.notice == "" && notice != "" && p.ctx.Err() == nil {
 		if p.ringProbe {
 			if !u.ringProbeEnabled() || !u.callRoomMatchesLocked(p) {
 				u.clearPendingCallLocked()
 				return
 			}
-			if service := AppConfig.MAX.PortalRingService; service != "" {
-				go u.runPortalRing(p, service)
-			} else {
-				callProbeLog.Print("ring=start")
-			}
+			callProbeLog.Print("ring=start")
 		}
 		p.notice = notice
 	}
@@ -202,7 +200,7 @@ func (u *User) endCallFromData(data map[string]any) {
 	closedCalls.Store(closedCallKey{u.MXID, u.MaxViewerID, strings.ToLower(conversation)}, true)
 	if p := u.pendingCall; p != nil && strings.EqualFold(p.conversation, conversation) {
 		active := !p.claimed && p.ctx.Err() == nil
-		if active && p.ringProbe && p.notice != "" {
+		if active && p.ringProbe && (p.notice != "" || p.portalService != "") {
 			callProbeLog.Print("ring=remote_end")
 		}
 		u.clearPendingCallLocked()

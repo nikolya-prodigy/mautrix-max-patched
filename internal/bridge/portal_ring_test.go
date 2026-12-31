@@ -111,6 +111,7 @@ func TestRingRemoteEndBeforeNotify(t *testing.T) {
 	AppConfig.MAX.CallProbeFor = string(u.MXID)
 	AppConfig.MAX.CallProbeUntil = time.Now().Add(8 * time.Second)
 	AppConfig.MAX.RingProbeRoom = string(testRing.room)
+	AppConfig.MAX.PortalRingService = "https://example.org/focus"
 	c := callNotice{conversation: dmConversation, caller: 7101}
 	cid := u.MaxViewerID ^ c.caller
 	u.PortalRooms[cid] = testRing.room
@@ -120,6 +121,9 @@ func TestRingRemoteEndBeforeNotify(t *testing.T) {
 		t.Fatal("no offer")
 	}
 	u.bindCall(p, "$notice")
+	if p.notice != "" || p.portalService == "" {
+		t.Fatal("must not need a bot notice")
+	}
 	deadline, _ := p.ctx.Deadline()
 	if !deadline.Equal(AppConfig.MAX.CallProbeUntil) || !u.currentRing(p) || u.claimCall(evt) != nil {
 		t.Fatal("scope")

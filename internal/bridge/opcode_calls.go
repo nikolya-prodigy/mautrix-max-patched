@@ -207,6 +207,12 @@ func (u *User) notifyCall(ctx context.Context, c callNotice) {
 	// m.text can trigger mobile notifications, unlike a bot notice.
 	content := event.MessageEventContent{MsgType: event.MsgText, Body: body}
 	offer := u.offerCallDecline(c, room)
+	// Do not wake the push client with an encrypted text immediately before
+	// the RTC notification. Keep the text as a fallback for setup failures.
+	if offer != nil && offer.portalService != "" {
+		go u.runPortalRing(offer, content)
+		return
+	}
 	if offer == nil && !probe {
 		sendE2EEEvent(ctx, room, content)
 		return

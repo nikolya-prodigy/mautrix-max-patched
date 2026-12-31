@@ -105,15 +105,22 @@ func (r portalRing) leave(cli *mautrix.Client, parent id.EventID) bool {
 func (u *User) currentRing(p *pendingCall) bool {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
-	return p.ringProbe && u.pendingCall == p && p.ctx.Err() == nil && p.notice != "" && u.ringProbeEnabled() &&
+	return p.ringProbe && u.pendingCall == p && p.ctx.Err() == nil && p.portalService != "" && p.portalService == AppConfig.MAX.PortalRingService && u.ringProbeEnabled() &&
 		string(p.room) == AppConfig.MAX.RingProbeRoom && u.callRoomMatchesLocked(p) &&
 		u.PortalRooms[p.viewer^p.peer] == p.room && u.PortalChatTypes[p.viewer^p.peer] == "DIALOG"
 }
 
-func (u *User) runPortalRing(p *pendingCall, service string) {
+func (u *User) runPortalRing(p *pendingCall, fallback event.MessageEventContent) {
+	service := p.portalService
 	defer u.finishCall(p)
 	stage := "scope"
-	defer func() { callProbeLog.Printf("portal=%s", stage) }()
+	defer func() {
+		callProbeLog.Printf("portal=%s", stage)
+		if stage != "done" && u.currentRing(p) {
+			_, err := sendRequiredEvent(p.ctx, p.room, event.EventMessage, fallback, 0)
+			callProbeLog.Printf("portal_fallback=%t", err == nil)
+		}
+	}()
 	if !u.currentRing(p) || service == "" || as == nil || cryptoHelper == nil {
 		return
 	}
