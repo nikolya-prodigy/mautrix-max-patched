@@ -152,48 +152,59 @@ func (u *User) runPortalRing(p *pendingCall, fallback event.MessageEventContent)
 	if !valid("") {
 		return
 	}
-	stage = "join"
+	stage = r.withMembership(ctx, cli, service, func(parent id.EventID) string {
+		if !valid(parent) {
+			return "recheck"
+		}
+		u.mu.Lock()
+		p.portalSentAt = time.Now().UnixMilli()
+		u.mu.Unlock()
+		evtID := r.notify(ctx, parent, func() bool { return valid(parent) })
+		if evtID == "" {
+			return "notify"
+		}
+		u.mu.Lock()
+		if u.pendingCall == p {
+			p.rtcEvent = evtID
+		}
+		u.mu.Unlock()
+		callProbeLog.Print("portal=sent")
+		select {
+		case <-ctx.Done():
+		case <-p.declineRequest:
+			u.forwardPortalDecline(p, func() bool { return valid(parent) })
+		}
+		return "done"
+	})
+}
+
+// Keep the membership alive only for the lifetime of this ring attempt.
+// The callback is never started if the remote end wins the initial delay.
+func (r portalRing) withMembership(ctx context.Context, cli *mautrix.Client, service string, ring func(id.EventID) string) string {
+	// Do not detach a request that was already cancelled during preflight.
+	if ctx.Err() != nil {
+		return "cancelled"
+	}
 	// Once the PUT starts, collect its event ID even if MAX hangs up in flight.
 	// Otherwise the state may exist on Synapse without a matching cleanup.
 	joinCtx, stopJoin := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	res, err := cli.SendStateEvent(joinCtx, r.room, rtcMember, r.key, r.member(service))
 	stopJoin()
 	if err != nil || res == nil || res.EventID == "" {
-		return
+		return "join"
 	}
 	parent := res.EventID
 	defer func() { callProbeLog.Printf("portal_left=%t", r.leave(cli, parent)) }()
 	callProbeLog.Print("portal=joined")
-	stage = "cancelled"
 	select {
 	case <-ctx.Done():
-		return
+		return "cancelled"
 	case <-time.After(4 * time.Second):
 	}
-	stage = "recheck"
-	if !valid(parent) {
-		return
+	if ctx.Err() != nil {
+		return "cancelled"
 	}
-	stage = "notify"
-	u.mu.Lock()
-	p.portalSentAt = time.Now().UnixMilli()
-	u.mu.Unlock()
-	evtID := r.notify(ctx, parent, func() bool { return valid(parent) })
-	if evtID == "" {
-		return
-	}
-	u.mu.Lock()
-	if u.pendingCall == p {
-		p.rtcEvent = evtID
-	}
-	u.mu.Unlock()
-	callProbeLog.Print("portal=sent")
-	select {
-	case <-ctx.Done():
-	case <-p.declineRequest:
-		u.forwardPortalDecline(p, func() bool { return valid(parent) })
-	}
-	stage = "done"
+	return ring(parent)
 }
 
 func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() bool) id.EventID {

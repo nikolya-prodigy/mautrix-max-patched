@@ -3,10 +3,13 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"maunium.net/go/mautrix"
@@ -251,6 +254,84 @@ func TestDeclineOnlyOnceWhileRinging(t *testing.T) {
 			if (mode == "active" && calls != 1) || (mode != "active" && calls != 0) {
 				t.Fatal(calls)
 			}
+		})
+	}
+}
+
+type ringTransport func(*http.Request) (*http.Response, error)
+
+func (f ringTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPortalEarlyHangup(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		cancelAfter          time.Duration
+		wantJoins, wantRings int
+	}{
+		{"before publication", 0, 0, 0},
+		{"while publishing", 50 * time.Millisecond, 1, 0},
+		{"during delay", 2 * time.Second, 1, 0},
+		{"immediately before ring", 4100*time.Millisecond - time.Nanosecond, 1, 0},
+		{"control", 5 * time.Second, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancelAfter == 0 {
+					cancel()
+				} else {
+					timer := time.AfterFunc(tc.cancelAfter, cancel)
+					defer timer.Stop()
+				}
+				cli, err := mautrix.NewClient("https://example.invalid", testRing.ghost, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				state, err := json.Marshal(ringState(t, true))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var joins, leaves, rings int
+				cli.Client = &http.Client{Transport: ringTransport(func(req *http.Request) (*http.Response, error) {
+					var response string
+					switch req.Method {
+					case http.MethodGet:
+						response = string(state)
+					case http.MethodPut:
+						var c map[string]any
+						if err := json.NewDecoder(req.Body).Decode(&c); err != nil {
+							return nil, err
+						}
+						if len(c) == 0 {
+							leaves++
+							response = `{"event_id":"$left"}`
+						} else {
+							joins++
+							// The server accepted this state update but has not returned the ID yet.
+							time.Sleep(100 * time.Millisecond)
+							response = `{"event_id":"$parent"}`
+						}
+					default:
+						t.Fatalf("unexpected method %s", req.Method)
+					}
+					if err := req.Context().Err(); err != nil {
+						return nil, err
+					}
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(response)), Request: req}, nil
+				})}
+				start := time.Now()
+				stage := testRing.withMembership(ctx, cli, "https://example.invalid", func(parent id.EventID) string {
+					rings++
+					if parent != "$parent" || time.Since(start) < 4100*time.Millisecond {
+						t.Fatal("unbound or premature ring")
+					}
+					return "done"
+				})
+				if joins != tc.wantJoins || leaves != joins || rings != tc.wantRings || (stage == "cancelled") != (tc.wantRings == 0) {
+					t.Fatalf("join=%d leave=%d ring=%d stage=%s", joins, leaves, rings, stage)
+				}
+			})
 		})
 	}
 }
