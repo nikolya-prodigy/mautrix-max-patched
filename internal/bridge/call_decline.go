@@ -145,7 +145,11 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 		}
 	}
 	u.clearPendingCallLocked()
-	p.ctx, p.cancel = context.WithTimeout(context.Background(), callReplyWindow)
+	deadline := time.Now().Add(callReplyWindow)
+	if ring && AppConfig.MAX.CallProbeUntil.Before(deadline) {
+		deadline = AppConfig.MAX.CallProbeUntil
+	}
+	p.ctx, p.cancel = context.WithDeadline(context.Background(), deadline)
 	u.pendingCall = p
 	context.AfterFunc(p.ctx, func() { u.finishCall(p) })
 	return p
@@ -178,7 +182,11 @@ func (u *User) bindCall(p *pendingCall, notice id.EventID) {
 				u.clearPendingCallLocked()
 				return
 			}
-			callProbeLog.Print("ring=start")
+			if service := AppConfig.MAX.PortalRingService; service != "" {
+				go u.runPortalRing(p, service)
+			} else {
+				callProbeLog.Print("ring=start")
+			}
 		}
 		p.notice = notice
 	}

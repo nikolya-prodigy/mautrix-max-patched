@@ -1,0 +1,143 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"maunium.net/go/mautrix"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+var testRing = portalRing{owner: "@owner:example.org", ghost: "@max_42:example.org", bot: "@bot:example.org", room: "!room:example.org", key: "_@max_42:example.org_MAX_SENDER_1_m.call"}
+
+func ringState(t *testing.T, active bool) []*event.Event {
+	t.Helper()
+	r := testRing
+	var state []*event.Event
+	add := func(kind, key string, content any) {
+		data, err := json.Marshal(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &event.Event{RoomID: r.room, StateKey: &key, Type: event.Type{Type: kind, Class: event.StateEventType}, ID: "$parent", Sender: r.ghost}
+		if err = json.Unmarshal(data, &e.Content); err != nil {
+			t.Fatal(err)
+		}
+		state = append(state, e)
+	}
+	for _, u := range []id.UserID{r.owner, r.bot, r.ghost} {
+		add("m.room.member", string(u), map[string]string{"membership": "join"})
+	}
+	add("m.room.encryption", "", map[string]string{"algorithm": string(id.AlgorithmMegolmV1)})
+	add("m.room.join_rules", "", map[string]string{"join_rule": "invite"})
+	add("m.room.power_levels", "", map[string]any{"events": map[string]int{rtcMember.Type: 0}})
+	if active {
+		add(rtcMember.Type, r.key, r.member("https://example.org/focus"))
+	}
+	return state
+}
+
+func TestRingScope(t *testing.T) {
+	r := testRing
+	if !r.safeState(ringState(t, false), "") || !r.safeState(ringState(t, true), "$parent") {
+		t.Fatal("valid room rejected")
+	}
+	if r.safeState(ringState(t, true), "") || r.safeState(ringState(t, false), "$parent") {
+		t.Fatal("occupied or cleared")
+	}
+	for _, change := range []func([]*event.Event){
+		func(s []*event.Event) { s[0].RoomID = "!other" },
+		func(s []*event.Event) { s[0].Content.Raw["membership"] = "leave" },
+		func(s []*event.Event) { s[3].Content.Raw["algorithm"] = "other" },
+		func(s []*event.Event) { s[4].Content.Raw["join_rule"] = "public" },
+		func(s []*event.Event) { s[5].Content.Raw["events"] = map[string]any{} },
+		func(s []*event.Event) { s[6].Sender = r.bot },
+		func(s []*event.Event) { s[6].ID = "$new" },
+		func(s []*event.Event) { s[6].Content.Raw["device_id"] = "another" },
+	} {
+		s := ringState(t, true)
+		change(s)
+		if r.safeState(s, "$parent") {
+			t.Fatal("unsafe room")
+		}
+	}
+	extra := ringState(t, false)[0]
+	*extra.StateKey = "@other:example.org"
+	for _, membership := range []string{"invite", "join", "knock"} {
+		extra.Content.Raw["membership"] = membership
+		if r.safeState(append(ringState(t, true), extra), "$parent") {
+			t.Fatal("unexpected member")
+		}
+	}
+}
+
+func TestRingLeaveOwnEventOnly(t *testing.T) {
+	var leaves atomic.Int32
+	state := ringState(t, true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "GET" {
+			json.NewEncoder(w).Encode(state)
+			return
+		}
+		var out map[string]any
+		if req.Method != "PUT" || req.URL.Path != "/_matrix/client/v3/rooms/"+string(testRing.room)+"/state/"+rtcMember.Type+"/"+testRing.key || json.NewDecoder(req.Body).Decode(&out) != nil || out == nil || len(out) != 0 {
+			t.Error("wrong cleanup")
+			http.Error(w, "bad", 400)
+			return
+		}
+		leaves.Add(1)
+		w.Write([]byte(`{"event_id":"$left"}`))
+	}))
+	defer srv.Close()
+	cli, err := mautrix.NewClient(srv.URL, testRing.ghost, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if testRing.leave(cli, "$stale") || !testRing.leave(cli, "$parent") || leaves.Load() != 1 {
+		t.Fatal("wrong leave")
+	}
+}
+
+func TestRingRemoteEndBeforeNotify(t *testing.T) {
+	t.Cleanup(closedCalls.Clear)
+	u, evt := setupDeclineTest(t)
+	AppConfig.MAX.ExperimentalCallDeclineFor = ""
+	AppConfig.MAX.CallProbeFor = string(u.MXID)
+	AppConfig.MAX.CallProbeUntil = time.Now().Add(8 * time.Second)
+	AppConfig.MAX.RingProbeRoom = string(testRing.room)
+	c := callNotice{conversation: dmConversation, caller: 7101}
+	cid := u.MaxViewerID ^ c.caller
+	u.PortalRooms[cid] = testRing.room
+	u.PortalChatTypes[cid] = "DIALOG"
+	p := u.offerCallDecline(c, testRing.room)
+	if p == nil {
+		t.Fatal("no offer")
+	}
+	u.bindCall(p, "$notice")
+	deadline, _ := p.ctx.Deadline()
+	if !deadline.Equal(AppConfig.MAX.CallProbeUntil) || !u.currentRing(p) || u.claimCall(evt) != nil {
+		t.Fatal("scope")
+	}
+	u.endCallFromData(map[string]any{"conversationId": dmConversation})
+	if u.currentRing(p) || p.ctx.Err() != context.Canceled {
+		t.Fatal("still active after end")
+	}
+}
+
+func TestPortalNotification(t *testing.T) {
+	now := time.Now()
+	body := ringContent("$active", now, 12*time.Second)
+	if body["slot_id"] != "m.call#ROOM" || body["lifetime"] != int64(12000) || body["sender_ts"] != now.UnixMilli() || body["notification_type"] != "ring" || body["m.call.intent"] != "audio" {
+		t.Fatal("wrong notification")
+	}
+	rel := body["m.relates_to"].(map[string]any)
+	if rel["event_id"] != id.EventID("$active") || rel["rel_type"] != "m.reference" {
+		t.Fatal("not bound to membership")
+	}
+}

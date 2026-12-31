@@ -1,0 +1,198 @@
+package bridge
+
+import (
+	"context"
+	"time"
+
+	"github.com/rs/zerolog"
+	"maunium.net/go/mautrix"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+// Signalling only. This probe cannot accept MAX calls, open microphones,
+// grant room permissions, invite users, or relay media.
+var rtcMember = event.Type{Type: "org.matrix.msc3401.call.member", Class: event.StateEventType}
+var rtcNotification = event.Type{Type: "org.matrix.msc4075.rtc.notification", Class: event.MessageEventType}
+
+type portalRing struct {
+	owner, ghost, bot id.UserID
+	room              id.RoomID
+	key               string
+}
+
+func (r portalRing) member(service string) map[string]any {
+	return map[string]any{
+		"application": "m.call", "call_id": "", "scope": "m.room", "device_id": senderDeviceID,
+		"membershipID": string(r.ghost) + ":" + string(senderDeviceID), "expires": 35000, "m.call.intent": "audio",
+		"focus_active":   map[string]string{"type": "livekit", "focus_selection": "multi_sfu"},
+		"foci_preferred": []map[string]string{{"type": "livekit", "livekit_alias": string(r.room), "livekit_service_url": service}},
+	}
+}
+
+func ringContent(parent id.EventID, now time.Time, remaining time.Duration) map[string]any {
+	return map[string]any{
+		"slot_id": "m.call#ROOM", "msc4354_sticky_key": "m.call#ROOM", "notification_type": "ring",
+		"m.mentions":   map[string]any{"room": true, "user_ids": []string{}},
+		"m.relates_to": map[string]any{"event_id": parent, "rel_type": "m.reference"},
+		"sender_ts":    now.UnixMilli(), "lifetime": remaining.Milliseconds(), "m.call.intent": "audio",
+	}
+}
+
+// Check the authoritative state, including invitations. Before publication
+// there must be no call. Afterwards only our exact membership is acceptable.
+func (r portalRing) safeState(state []*event.Event, expected id.EventID) bool {
+	joined := map[id.UserID]bool{r.owner: false, r.bot: false, r.ghost: false}
+	if len(joined) != 3 || r.owner == "" || r.ghost == "" || r.bot == "" {
+		return false
+	}
+	var encrypted, private, allowed, found bool
+	for _, e := range state {
+		if e == nil || e.StateKey == nil || e.RoomID != r.room {
+			return false
+		}
+		c := e.Content.Raw
+		switch e.Type.Type {
+		case "m.room.member":
+			if c["membership"] == "join" || c["membership"] == "invite" || c["membership"] == "knock" {
+				uid := id.UserID(*e.StateKey)
+				if _, ok := joined[uid]; !ok || c["membership"] != "join" {
+					return false
+				}
+				joined[uid] = true
+			}
+		case "m.room.encryption":
+			encrypted = *e.StateKey == "" && c["algorithm"] == string(id.AlgorithmMegolmV1)
+		case "m.room.join_rules":
+			private = *e.StateKey == "" && c["join_rule"] == "invite"
+		case "m.room.power_levels":
+			levels, _ := c["events"].(map[string]any)
+			allowed = *e.StateKey == "" && levels[rtcMember.Type] == float64(0)
+		case rtcMember.Type, "m.call.member", "io.element.call.member", "org.matrix.msc3401.call":
+			if len(c) == 0 {
+				continue
+			}
+			if expected == "" || found || !r.ours(e, expected) {
+				return false
+			}
+			found = true
+		}
+	}
+	return encrypted && private && allowed && joined[r.owner] && joined[r.bot] && joined[r.ghost] && found == (expected != "")
+}
+
+func (r portalRing) ours(e *event.Event, expected id.EventID) bool {
+	return expected != "" && e.ID == expected && e.RoomID == r.room && e.Type.Type == rtcMember.Type && e.Sender == r.ghost && e.StateKey != nil && *e.StateKey == r.key && e.Content.Raw["device_id"] == string(senderDeviceID)
+}
+
+func (r portalRing) leave(cli *mautrix.Client, parent id.EventID) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	state, err := cli.StateAsArray(ctx, r.room)
+	if err != nil {
+		return false
+	}
+	for _, e := range state {
+		if e != nil && r.ours(e, parent) {
+			_, err = cli.SendStateEvent(ctx, r.room, rtcMember, r.key, struct{}{})
+			return err == nil
+		}
+	}
+	// Never overwrite a replacement call.
+	return false
+}
+
+func (u *User) currentRing(p *pendingCall) bool {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	return p.ringProbe && u.pendingCall == p && p.ctx.Err() == nil && p.notice != "" && u.ringProbeEnabled() &&
+		string(p.room) == AppConfig.MAX.RingProbeRoom && u.callRoomMatchesLocked(p) &&
+		u.PortalRooms[p.viewer^p.peer] == p.room && u.PortalChatTypes[p.viewer^p.peer] == "DIALOG"
+}
+
+func (u *User) runPortalRing(p *pendingCall, service string) {
+	defer u.finishCall(p)
+	stage := "scope"
+	defer func() { callProbeLog.Printf("portal=%s", stage) }()
+	if !u.currentRing(p) || service == "" || as == nil || cryptoHelper == nil {
+		return
+	}
+	ctx := p.ctx
+	r := portalRing{owner: u.MXID, ghost: getGhostMXID(p.peer), bot: as.BotMXID(), room: p.room}
+	r.key = "_" + string(r.ghost) + "_" + string(senderDeviceID) + "_m.call"
+	if !AppConfig.Bridge.Encryption.signedRoom(r.room, r.owner) || !AppConfig.Sync.EncryptedGhosts {
+		return
+	}
+	cli := as.NewMautrixClient(r.ghost)
+	cli.DefaultHTTPRetries = 0
+	cli.Log = zerolog.Nop()
+	cli.DeviceID = senderDeviceID
+	cli.SetAppServiceDeviceID = true
+	valid := func(parent id.EventID) bool {
+		if !u.currentRing(p) || !linkedSenderDM(ctx, r.room, r.owner) {
+			return false
+		}
+		owner, err := requiredRoomRecipient(ctx, r.room)
+		if err != nil || owner != r.owner {
+			return false
+		}
+		state, err := cli.StateAsArray(ctx, r.room)
+		return err == nil && r.safeState(state, parent) && u.currentRing(p)
+	}
+	stage = "preflight"
+	if !valid("") {
+		return
+	}
+	stage = "join"
+	// Once the PUT starts, collect its event ID even if MAX hangs up in flight.
+	// Otherwise the state may exist on Synapse without a matching cleanup.
+	joinCtx, stopJoin := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	res, err := cli.SendStateEvent(joinCtx, r.room, rtcMember, r.key, r.member(service))
+	stopJoin()
+	if err != nil || res == nil || res.EventID == "" {
+		return
+	}
+	parent := res.EventID
+	defer func() { callProbeLog.Printf("portal_left=%t", r.leave(cli, parent)) }()
+	callProbeLog.Print("portal=joined")
+	stage = "cancelled"
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(4 * time.Second):
+	}
+	stage = "recheck"
+	if !valid(parent) {
+		return
+	}
+	stage = "notify"
+	if !r.notify(ctx, parent, func() bool { return valid(parent) }) {
+		return
+	}
+	callProbeLog.Print("portal=sent")
+	<-ctx.Done()
+	stage = "done"
+}
+
+func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() bool) bool {
+	unlock := acquireKeyedMutex(&encryptedSendLocks, string(r.room))
+	defer unlock()
+	release := acquireKeyedMutex(&senderDeviceLocks, string(r.ghost))
+	defer release()
+	d, err := senderDeviceFor(ctx, r.ghost)
+	if err != nil || d.machine.Client.UserID != r.ghost || d.machine.Client.DeviceID != senderDeviceID {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	now := time.Now()
+	if !ok || deadline.Sub(now) < 2*time.Second {
+		return false
+	}
+	enc, err := d.encrypt(ctx, r.room, r.owner, rtcNotification, ringContent(parent, now, deadline.Sub(now)))
+	if err != nil || enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 ||
+		enc.RelatesTo == nil || enc.RelatesTo.EventID != parent || !valid() || ctx.Err() != nil || time.Until(deadline) < time.Second {
+		return false
+	}
+	res, err := d.machine.Client.SendMessageEvent(ctx, r.room, event.EventEncrypted, enc)
+	return err == nil && res != nil && res.EventID != ""
+}

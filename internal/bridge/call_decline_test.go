@@ -239,6 +239,7 @@ func TestWebCallDMVariants(t *testing.T) {
 }
 
 func TestOneShotRingProbe(t *testing.T) {
+	t.Cleanup(closedCalls.Clear)
 	u, evt := setupDeclineTest(t)
 	var buf bytes.Buffer
 	old := callProbeLog.Writer()
