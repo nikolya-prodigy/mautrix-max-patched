@@ -173,33 +173,66 @@ func (u *User) runPortalRing(p *pendingCall, fallback event.MessageEventContent)
 		return
 	}
 	stage = "notify"
-	if !r.notify(ctx, parent, func() bool { return valid(parent) }) {
+	evtID := r.notify(ctx, parent, func() bool { return valid(parent) })
+	if evtID == "" {
 		return
 	}
+	u.mu.Lock()
+	if u.pendingCall == p {
+		p.rtcEvent = evtID
+	}
+	u.mu.Unlock()
 	callProbeLog.Print("portal=sent")
 	<-ctx.Done()
 	stage = "done"
 }
 
-func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() bool) bool {
+func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() bool) id.EventID {
 	unlock := acquireKeyedMutex(&encryptedSendLocks, string(r.room))
 	defer unlock()
 	release := acquireKeyedMutex(&senderDeviceLocks, string(r.ghost))
 	defer release()
 	d, err := senderDeviceFor(ctx, r.ghost)
 	if err != nil || d.machine.Client.UserID != r.ghost || d.machine.Client.DeviceID != senderDeviceID {
-		return false
+		return ""
 	}
 	deadline, ok := ctx.Deadline()
 	now := time.Now()
 	if !ok || deadline.Sub(now) < 2*time.Second {
-		return false
+		return ""
 	}
 	enc, err := d.encrypt(ctx, r.room, r.owner, rtcNotification, ringContent(parent, now, deadline.Sub(now)))
 	if err != nil || enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 ||
 		enc.RelatesTo == nil || enc.RelatesTo.EventID != parent || !valid() || ctx.Err() != nil || time.Until(deadline) < time.Second {
-		return false
+		return ""
 	}
 	res, err := d.machine.Client.SendMessageEvent(ctx, r.room, event.EventEncrypted, enc)
-	return err == nil && res != nil && res.EventID != ""
+	if err != nil || res == nil {
+		return ""
+	}
+	return res.EventID
+}
+
+// Observe only. The relation may be copied from the outer Matrix event by
+// the SDK. It must not be used by itself to authorize a MAX-side action.
+func (u *User) observePortalDecline(evt *event.Event, cid int64) bool {
+	if u == nil || evt == nil || evt.Type.Type != "org.matrix.msc4310.rtc.decline" || evt.ID == "" || evt.StateKey != nil ||
+		!evt.Mautrix.WasEncrypted || evt.Mautrix.TrustState <= id.TrustStateUnset || evt.Sender != u.MXID || !u.ringProbeEnabled() {
+		return false
+	}
+	rel, _ := evt.Content.Raw["m.relates_to"].(map[string]any)
+	parent, _ := rel["event_id"].(string)
+	if parent == "" || rel["rel_type"] != "m.reference" {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p := u.pendingCall
+	if p == nil || !p.ringProbe || p.portalService == "" || p.portalService != AppConfig.MAX.PortalRingService ||
+		p.ctx.Err() != nil || p.observedDecline || p.rtcEvent != id.EventID(parent) || p.room != evt.RoomID ||
+		string(p.room) != AppConfig.MAX.RingProbeRoom || cid != p.viewer^p.peer || u.PortalRooms[cid] != p.room || u.PortalChatTypes[cid] != "DIALOG" || !u.callRoomMatchesLocked(p) {
+		return false
+	}
+	p.observedDecline = true
+	return true
 }

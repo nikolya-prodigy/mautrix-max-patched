@@ -456,6 +456,13 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		evt.Content.ParseRaw(evt.Type)
 	}
 
+	if hasChat && evt.Type.Type == "org.matrix.msc4310.rtc.decline" {
+		if user.observePortalDecline(evt, targetChatID) {
+			callProbeLog.Print("portal_decline=observed")
+		}
+		return
+	}
+
 	// Handle In-Room Key Verification (MSC2241) events (unencrypted or decrypted)
 	if isVerificationEvent(evt) {
 		handleInRoomVerificationEvent(ctx, evt)

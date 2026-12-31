@@ -38,17 +38,19 @@ func recentCallTime(raw any) bool {
 // One short-lived action per login. All mutable fields are protected by u.mu.
 // There is intentionally no lookup by caller name, chat number or "last call".
 type pendingCall struct {
-	conversation  string
-	viewer, peer  int64
-	client        *maxgo.Client
-	room          id.RoomID
-	notice        id.EventID
-	ctx           context.Context
-	cancel        context.CancelFunc
-	decline       func(context.Context) error
-	claimed       bool
-	ringProbe     bool
-	portalService string
+	conversation    string
+	viewer, peer    int64
+	client          *maxgo.Client
+	room            id.RoomID
+	notice          id.EventID
+	ctx             context.Context
+	cancel          context.CancelFunc
+	decline         func(context.Context) error
+	claimed         bool
+	ringProbe       bool
+	portalService   string
+	rtcEvent        id.EventID
+	observedDecline bool
 }
 
 func (u *User) callDeclineEnabled() bool {
