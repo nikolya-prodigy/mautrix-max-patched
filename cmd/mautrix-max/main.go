@@ -33,6 +33,8 @@ func main() {
 	flag.StringVar(&appserviceURL, "appservice", "", "Appservice URL override")
 	flag.IntVar(&port, "port", bridge.DefaultHttpPort, "Port to listen for Synapse HTTP requests")
 	flag.BoolVar(&resetE2EE, "reset-e2ee", false, "Cleanly reset E2EE state on server and local DB")
+	// Protect startup, YAML and registration errors before reading the config.
+	logging.Setup("info", "console")
 	flag.Parse()
 
 	if generateReg {

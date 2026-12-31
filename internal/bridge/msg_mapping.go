@@ -77,10 +77,14 @@ func storeMsgIDMapping(evtID id.EventID, maxMsgID int64, roomID ...id.RoomID) {
 			eventToRoomID.Store(evtID, rID)
 			roomMaxMsgToEventID.Store(fmt.Sprintf("%s_%d", rID, maxMsgID), evtID)
 		}
-		if globalDB != nil {
-			go func(eID id.EventID, mID int64, room id.RoomID) {
-				_ = globalDB.SaveMessageMapping(mID, room, eID, 0, "")
-			}(evtID, maxMsgID, rID)
+		if db := globalDB; db != nil {
+			if AppConfig.Sync.CatchupLimit > 0 && rID != "" {
+				if err := db.SaveMessageMapping(maxMsgID, rID, evtID, 0, ""); err != nil {
+					log.Print("[Catchup] Failed to save message mapping")
+				}
+			} else {
+				go db.SaveMessageMapping(maxMsgID, rID, evtID, 0, "")
+			}
 		}
 	}
 }

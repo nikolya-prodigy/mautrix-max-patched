@@ -73,6 +73,7 @@ func RouteUserPacket(ctx context.Context, u *User, pkt *maxgo.Packet) {
 
 	if pkt.Cmd == 3 {
 		handleServerError(ctx, u, pkt)
+		return
 	}
 
 	dispatchOpcode(ctx, u, pkt)

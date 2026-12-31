@@ -670,6 +670,14 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		isAuthed := user.IsAuthed
 		user.mu.RUnlock()
 
+		if !isImage && !isFile && strings.EqualFold(strings.TrimSpace(cleanMatrixReplyBody(body)), "!доставка") {
+			if AppConfig.Sync.OutboxTTLSeconds > 0 {
+				sendEncryptedNotice(ctx, evt.RoomID, user.deliveryStatus(evt.RoomID, targetChatID, extractMatrixReplyTarget(evt)))
+			} else {
+				sendEncryptedNotice(ctx, evt.RoomID, "Отчёты об отправке отключены.")
+			}
+			return
+		}
 		if handleButtonCommand(ctx, user, evt, targetChatID, body) {
 			return
 		}
@@ -684,7 +692,8 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 			}
 			ctrlRoom := user.EnsureControlRoom(ctx)
 			if ctrlRoom != "" {
-				sendEncryptedNotice(ctx, ctrlRoom, "<b>Сообщение не отправлено в MAX</b><br/><br/>Вы попытались отправить сообщение в чат MAX, но ваш аккаунт Matrix не подключен к MAX.<br/><br/>Чтобы отправлять сообщения, введите в этом диалоге команду:<br/><code>вход +7XXXXXXXXXX</code> со своим номером телефона.")
+				_, detail := user.sessionStatus()
+				sendEncryptedNotice(ctx, ctrlRoom, "<b>Сообщение не отправлено в MAX.</b><br/>"+detail)
 			}
 			return
 		}

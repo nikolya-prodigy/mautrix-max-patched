@@ -34,12 +34,13 @@ type PacketHandler func(pkt *Packet)
 
 // Client manages a persistent MAX WebSocket connection, authentication state, and request/response correlation.
 type Client struct {
-	wsURL            string
-	appKey           string
-	appVersion       string
-	conn             *websocket.Conn
-	seq              int32
-	lastCID          atomic.Int64
+	wsURL      string
+	appKey     string
+	appVersion string
+	conn       *websocket.Conn
+	seq        int32
+	// ConfirmSends waits for a MAX acknowledgement for message writes. Set before connecting.
+	ConfirmSends     bool
 	handlers         map[int]PacketHandler
 	nextHandlerID    int
 	exclusiveWaiters map[int16]chan *Packet
@@ -92,6 +93,14 @@ func (c *Client) IsConnected() bool {
 	return connected
 }
 
+// ConnectionDone closes when this transport is replaced or disconnected.
+// It is nil when no connection is open.
+func (c *Client) ConnectionDone() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connClosed
+}
+
 // IsReady reports whether the transport is connected and token authentication has completed (or no token is set).
 func (c *Client) IsReady() bool {
 	if !c.isOnline.Load() {
@@ -116,16 +125,19 @@ func (c *Client) IsReady() bool {
 	}
 }
 
+// The bridge correlates echo events across all concurrent MAX clients.
+var lastCID atomic.Int64
+
 // NextCID returns a unique, monotonically increasing client message ID.
 func (c *Client) NextCID() int64 {
 	now := time.Now().UnixMilli()
 	for {
-		prev := c.lastCID.Load()
+		prev := lastCID.Load()
 		next := now
 		if next <= prev {
 			next = prev + 1
 		}
-		if c.lastCID.CompareAndSwap(prev, next) {
+		if lastCID.CompareAndSwap(prev, next) {
 			return next
 		}
 	}
@@ -287,6 +299,38 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.isClosed = false
 	c.mu.Unlock()
 	return c.connectInternal(ctx)
+}
+
+// ConnectWithRetry is for long-running bridge clients. A failed initial dial
+// has no read loop to schedule recovery. Never reopen an explicitly closed client.
+func (c *Client) ConnectWithRetry(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	c.parentCtx = ctx
+	c.mu.Unlock()
+	c.retryAfterError(ctx, c.reconnectIfDisconnected(ctx))
+}
+
+func (c *Client) ReconnectWithRetry() error {
+	err := c.Reconnect()
+	c.retryAfterError(c.lifecycleContext(nil), err)
+	return err
+}
+
+func (c *Client) retryAfterError(ctx context.Context, err error) {
+	if err != nil && ctx.Err() == nil {
+		c.mu.Lock()
+		notify, closed := c.OnDisconnect, c.isClosed
+		c.mu.Unlock()
+		if !closed {
+			if notify != nil {
+				notify()
+			}
+			c.triggerAutoReconnect()
+		}
+	}
 }
 
 func (c *Client) connectInternal(ctx context.Context) error {
@@ -668,6 +712,9 @@ func (c *Client) sendRawPacketWithResponse(ctx context.Context, expectedConn *we
 		return nil, fmt.Errorf("websocket closed before response")
 	case pkt := <-respCh:
 		if pkt.Cmd == 3 {
+			if opcode == OpcodeLoginToken || opcode == OpcodeAuth || opcode == OpcodeSessionAuth {
+				return nil, fmt.Errorf("MAX refused authentication (opcode %d)", opcode)
+			}
 			if m, ok := pkt.Payload.(map[string]interface{}); ok {
 				msg, _ := m["localizedMessage"].(string)
 				if msg == "" {
@@ -748,7 +795,7 @@ func (c *Client) triggerAutoReconnect() {
 					log.Println("[MAX WS Auto-Reconnect] Reconnection successful!")
 					return
 				} else {
-					log.Printf("[MAX WS Auto-Reconnect Warning] Reconnection attempt failed: %v, retrying in 5s...", err)
+					log.Printf("[MAX WS Auto-Reconnect Warning] Reconnection failed (%T), retrying in 5s", err)
 				}
 			}
 		}

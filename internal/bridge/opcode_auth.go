@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -23,44 +22,43 @@ func handleServerError(ctx context.Context, u *User, pkt *maxgo.Packet) {
 	if payloadMap, ok := pkt.Payload.(map[string]interface{}); ok {
 		locMsg, _ := payloadMap["localizedMessage"].(string)
 		errMsg, _ := payloadMap["error"].(string)
-		title, _ := payloadMap["title"].(string)
-
-		msgStr, _ := payloadMap["message"].(string)
-
-		if strings.Contains(errMsg, "auth.token-invalid") || strings.Contains(errMsg, "login.token") || strings.Contains(msgStr, "FAIL_LOGIN_TOKEN") {
-			log.Printf("[MAX Auth Invalid] Session token was revoked or expired. Resetting session.")
+		var source *maxgo.Client
+		if u != nil {
+			source, _ = ctx.Value(packetClientKey{}).(*maxgo.Client)
+			u.mu.RLock()
+			if source == nil {
+				source = u.MaxClient
+			}
+			current := source == u.MaxClient
+			u.mu.RUnlock()
+			if !current {
+				return
+			}
+		}
+		if sessionRejected(pkt) {
 			if u != nil {
-				u.Logout(ctx)
-				if u.MXID == GetAdminMXID() {
-					_ = os.Remove(getDataFilePath("session.json"))
+				u.expireSession(source)
+			}
+			return
+		}
+		if strings.Contains(errMsg, "proto.state") || strings.Contains(locMsg, "Недопустимое состояние сессии") {
+			if u != nil && source != nil {
+				u.mu.Lock()
+				retry := source == u.MaxClient && time.Since(u.lastStateRetry) > 30*time.Second
+				if retry {
+					u.lastStateRetry = time.Now()
+				}
+				u.mu.Unlock()
+				if retry {
+					go source.ReconnectWithRetry()
 				}
 			}
-			if ctrlRoom != "" {
-				sendEncryptedNotice(ctx, ctrlRoom, "Сессия MAX завершена (токен аннулирован или устарел). Пожалуйста, выполните повторный вход: <code>вход &lt;номер&gt;</code>")
-			}
 			return
 		}
-
-		if strings.Contains(errMsg, "proto.state") || strings.Contains(locMsg, "Недопустимое состояние сессии") {
-			log.Printf("[MAX Server Error] Session state invalidated on server (%s). Triggering Reconnect...", errMsg)
-			if u != nil && u.MaxClient != nil {
-				go func() {
-					_ = u.MaxClient.Reconnect()
-				}()
-			}
-			return
-		}
-
-		displayErr := locMsg
-		if displayErr == "" {
-			displayErr = title
-		}
-		if displayErr == "" {
-			displayErr = errMsg
-		}
-		log.Printf("[MAX Server Error] Opcode=%d Cmd=3 error=%q localizedMessage=%q title=%q", pkt.Opcode, errMsg, locMsg, title)
-		if (pkt.Opcode == maxgo.OpcodeAuth || pkt.Opcode == maxgo.OpcodeLoginToken || pkt.Opcode == maxgo.OpcodeRequestSMS || pkt.Opcode == maxgo.OpcodeVerifySMS || strings.Contains(errMsg, "auth")) && displayErr != "" && ctrlRoom != "" {
-			sendEncryptedNotice(ctx, ctrlRoom, fmt.Sprintf("Статус авторизации MAX: %s", displayErr))
+		// Server-supplied descriptions may contain credentials or user input.
+		log.Printf("[MAX Server Error] Opcode=%d Cmd=3", pkt.Opcode)
+		if (pkt.Opcode == maxgo.OpcodeRequestSMS || pkt.Opcode == maxgo.OpcodeVerifySMS) && ctrlRoom != "" {
+			sendEncryptedNotice(ctx, ctrlRoom, "MAX не подтвердил код входа. Проверьте код или повторите вход.")
 		}
 	}
 }
@@ -122,6 +120,10 @@ func handleOpcodeAuthPayload(ctx context.Context, u *User, pkt *maxgo.Packet) ([
 	if extractedID != 0 {
 		if u != nil {
 			u.mu.Lock()
+			if source, _ := ctx.Value(packetClientKey{}).(*maxgo.Client); source != nil && (u.MaxClient != source || u.Token == "") {
+				u.mu.Unlock()
+				return nil, false
+			}
 			u.MaxViewerID = extractedID
 			u.IsAuthed = true
 			if u.MaxClient != nil {

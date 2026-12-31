@@ -92,6 +92,10 @@ func handleOutgoingMatrixLocation(ctx context.Context, user *User, evt *event.Ev
 			"longitude": locLon,
 		},
 	}
+	if AppConfig.Sync.OutboxTTLSeconds > 0 && user != nil {
+		user.submitDelivery(ctx, OutboxItem{Type: OutboxTypeLocation, ChatID: targetChatID, Attaches: attaches, MatrixEvtID: evt.ID, RoomID: evt.RoomID})
+		return true
+	}
 	var client *maxgo.Client
 	if user != nil && user.MaxClient != nil && user.MaxClient.IsConnected() {
 		client = user.MaxClient
@@ -192,23 +196,20 @@ func handleOutgoingMatrixMessage(ctx context.Context, user *User, evt *event.Eve
 		}
 	}
 
-	var isMatrixReply bool
-	var replyTargetEventID id.EventID
-	if msgContent, ok := evt.Content.Parsed.(*event.MessageEventContent); ok && msgContent != nil {
-		if msgContent.RelatesTo != nil && msgContent.RelatesTo.InReplyTo != nil && msgContent.RelatesTo.InReplyTo.EventID != "" {
-			isMatrixReply = true
-			replyTargetEventID = msgContent.RelatesTo.InReplyTo.EventID
+	replyTargetEventID := extractMatrixReplyTarget(evt)
+	isMatrixReply := replyTargetEventID != ""
+	if AppConfig.Sync.OutboxTTLSeconds > 0 {
+		item := OutboxItem{Type: OutboxTypeText, ChatID: targetChatID, Text: body, MatrixEvtID: evt.ID, RoomID: evt.RoomID}
+		if isMatrixEdit {
+			item.Type = OutboxTypeEdit
+			item.TargetEventID = targetMatrixEventID
+		} else if isMatrixReply {
+			item.Type = OutboxTypeReply
+			item.TargetEventID = replyTargetEventID
+			item.Text = cleanMatrixReplyBody(body)
 		}
-	}
-	if !isMatrixReply && evt.Content.Raw != nil {
-		if relatesTo, ok := evt.Content.Raw["m.relates_to"].(map[string]interface{}); ok {
-			if inReplyTo, ok := relatesTo["m.in_reply_to"].(map[string]interface{}); ok {
-				if tEvtID, ok := inReplyTo["event_id"].(string); ok && tEvtID != "" {
-					isMatrixReply = true
-					replyTargetEventID = id.EventID(tEvtID)
-				}
-			}
-		}
+		user.submitDelivery(ctx, item)
+		return
 	}
 
 	var client *maxgo.Client

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/papaklim/mautrix-max/internal/cache"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/appservice"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -20,9 +21,11 @@ type portalSender struct {
 }
 
 type portalProfile struct {
-	owner  id.UserID
-	name   string
-	avatar id.ContentURIString
+	direct      bool
+	owner       id.UserID
+	name        string
+	avatar      id.ContentURIString
+	photoSource string
 }
 
 var senderProfiles = cache.NewTTLCache[portalSender, portalProfile](20000, time.Hour)
@@ -38,7 +41,6 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 	viewer, kind := u.MaxViewerID, u.PortalChatTypes[cid]
 	active := u.IsAuthed && viewer > 0 && !u.PortalIgnored[cid] && u.PortalRooms[cid] == room
 	title, avatar := u.PortalTitles[cid], u.PortalBadgedAvatars[cid]
-	client := u.MaxClient
 	u.mu.RUnlock()
 	if !active || cid == 0 || cid == viewer || uid == viewer || uid == MaxSystemBotUserID {
 		return nil
@@ -72,7 +74,14 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 			defer u.notifySenderLimit(ctx, cid, full)
 		}
 	}
-	profile := portalProfile{owner: u.MXID, name: u.privateContact(uid).name}
+	info := u.privateContact(uid)
+	profile := portalProfile{owner: u.MXID, name: info.name, direct: dm}
+	if !dm {
+		profile.photoSource = computeAvatarHash([]byte(info.avatarURL))
+		if known && previous.owner == u.MXID {
+			profile.avatar = previous.avatar
+		}
+	}
 	if dm {
 		if missingChatTitle(profile.name) {
 			profile.name = title
@@ -94,27 +103,27 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 	if owner, err := requiredRoomRecipient(ctx, room); err != nil || owner != u.MXID {
 		return nil
 	}
-	if !dm && !known && u.privateContact(uid).name == "" && client != nil && client.IsConnected() {
-		lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
-		contacts, err := client.LookupContacts(lookup, []int64{uid})
-		cancel()
-		if err == nil {
-			for _, contact := range contacts {
-				if parseMaxInt64(contact["id"]) != uid {
-					continue
-				}
-				if name := extractContactDisplayName(contact); !missingChatTitle(name) {
-					u.mu.Lock()
-					if u.MaxViewerID == viewer && u.MaxClient == client && u.IsAuthed {
-						info := u.privateContact(uid)
-						if info.name == "" {
-							info.name = name
-							u.privateContacts.Store(uid, info)
-						}
-						profile.name = info.name
-					}
-					u.mu.Unlock()
-				}
+	member, err := as.StateStore.TryGetMember(ctx, room, key.ghost)
+	if err != nil {
+		return nil
+	}
+	joined := member != nil && member.Membership == event.MembershipJoin
+	if !dm {
+		if !known {
+			info = u.groupContact(ctx, uid, viewer)
+		}
+		if !missingChatTitle(info.name) {
+			profile.name = info.name
+		} else if joined && member.Displayname != "" {
+			profile.name = member.Displayname
+		}
+		profile.photoSource = computeAvatarHash([]byte(info.avatarURL))
+		if joined && member.AvatarURL != "" {
+			profile.avatar = member.AvatarURL
+		}
+		if profile.avatar == "" || (known && previous.photoSource != profile.photoSource) {
+			if photo := uploadSenderPhoto(ctx, info.avatarURL); photo != "" {
+				profile.avatar = photo
 			}
 		}
 	}
@@ -128,28 +137,36 @@ func (u *User) encryptedPortalGhost(ctx context.Context, cid, uid int64, room id
 	if ghost == nil {
 		return nil
 	}
-	if !as.StateStore.IsInRoom(ctx, room, ghost.UserID) {
-		ensureGhostInRoom(ctx, ghost, room)
-		if !as.StateStore.IsInRoom(ctx, room, ghost.UserID) {
+	if !joined {
+		if isSelfGhostForRoom(ghost.UserID, room) {
 			return nil
 		}
-	} else if AppConfig.Sync.TrackGhostUsage && !known {
-		u.DB.recordGhostJoin(uid, room)
+		if member == nil || member.Membership != event.MembershipInvite {
+			if _, err = as.BotIntent().InviteUser(ctx, room, &mautrix.ReqInviteUser{UserID: ghost.UserID}); err != nil {
+				return nil
+			}
+		}
 	}
-	// Never write a private address-book name to the global Matrix profile.
-	member, err := as.StateStore.TryGetMember(ctx, room, ghost.UserID)
-	if err != nil || member == nil || member.Displayname != profile.name || member.AvatarURL != profile.avatar {
+	// The join itself carries the room-specific profile, so clients need no
+	// separate rename. Never set address-book details on the global account.
+	if !joined || member.Displayname != profile.name || member.AvatarURL != profile.avatar {
 		content := event.MemberEventContent{Membership: event.MembershipJoin, Displayname: profile.name, AvatarURL: profile.avatar}
 		if _, err = ghost.SendStateEvent(ctx, room, event.StateMember, string(ghost.UserID), &content); err != nil {
-			log.Printf("[Ghost profile] Room profile update failed (%T)", err)
+			log.Printf("[Ghost profile] Room membership update failed (%T)", err)
 			return nil
 		}
+	}
+	if !joined {
+		ghostRoomMembership.Store(string(ghost.UserID)+":"+string(room), true)
+	}
+	if AppConfig.Sync.TrackGhostUsage && (!known || !joined) {
+		u.DB.recordGhostJoin(uid, room)
 	}
 	senderProfiles.Store(key, profile)
 	return ghost
 }
 
-// As in mautrix bridgev2, the bridge device encrypts and the ghost sends.
+// Select the sender independently of which device will encrypt the event.
 // Never use a human intent, an unrelated ghost, or a stale room binding.
 func encryptedSender(room id.RoomID, owner id.UserID, intent *appservice.IntentAPI) *appservice.IntentAPI {
 	if AppConfig.Sync.EncryptedGhosts && intent != nil {
@@ -158,4 +175,44 @@ func encryptedSender(room id.RoomID, owner id.UserID, intent *appservice.IntentA
 		}
 	}
 	return as.BotIntent()
+}
+
+// Lookup exactly the approved author, even when only their name was cached.
+func (u *User) groupContact(ctx context.Context, uid, viewer int64) contactResolvedInfo {
+	u.mu.RLock()
+	info, client := u.privateContact(uid), u.MaxClient
+	active := u.MaxViewerID == viewer && u.IsAuthed
+	u.mu.RUnlock()
+	if !active {
+		return contactResolvedInfo{}
+	}
+	if (info.name != "" && info.avatarURL != "") || client == nil || !client.IsConnected() {
+		return info
+	}
+	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	contacts, err := client.LookupContacts(lookup, []int64{uid})
+	if err != nil {
+		return info
+	}
+	for _, contact := range contacts {
+		if parseMaxInt64(contact["id"]) != uid {
+			continue
+		}
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.MaxViewerID != viewer || u.MaxClient != client || !u.IsAuthed {
+			return contactResolvedInfo{}
+		}
+		info = u.privateContact(uid)
+		if name := extractContactDisplayName(contact); missingChatTitle(info.name) && !missingChatTitle(name) {
+			info.name = name
+		}
+		if info.avatarURL == "" {
+			info.avatarURL = extractContactAvatarURL(contact)
+		}
+		u.privateContacts.Store(uid, info)
+		break
+	}
+	return info
 }

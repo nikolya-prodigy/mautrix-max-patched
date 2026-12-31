@@ -80,7 +80,7 @@ func requiredRoomRecipient(ctx context.Context, room id.RoomID) (id.UserID, erro
 	return recipient, nil
 }
 
-// Only the bot has a Matrix device. Encrypt explicitly so that missing room
+// Encrypt explicitly so that missing room
 // state or an SDK error can never turn a required send into a plaintext send.
 func sendRequiredEvent(ctx context.Context, room id.RoomID, typ event.Type, content any, ts int64) (*mautrix.RespSendEvent, error) {
 	return sendRequiredAs(ctx, nil, room, typ, content, ts)
@@ -96,6 +96,21 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 	recipient, err := requiredRoomRecipient(ctx, room)
 	if err != nil {
 		return nil, err
+	}
+	sender := encryptedSender(room, recipient, intent)
+	if sender.UserID != as.BotMXID() && !cli.StateStore.IsInRoom(ctx, room, sender.UserID) {
+		senderProfiles.Delete(portalSender{room, sender.UserID})
+		return nil, fmt.Errorf("portal sender no longer joined")
+	}
+	if sender.UserID != as.BotMXID() && AppConfig.Bridge.Encryption.signedContact(room, recipient, sender.UserID) {
+		enc, err := encryptAsSender(ctx, room, recipient, sender.UserID, typ, content)
+		if err != nil {
+			return nil, err
+		}
+		if enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 {
+			return nil, fmt.Errorf("missing signed sender ciphertext")
+		}
+		return sender.SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
 	}
 	// The persistent crypto store outlives the in-memory membership cache.
 	// Refresh devices and start a fresh outbound session on first use after
@@ -117,17 +132,27 @@ func sendRequiredAs(ctx context.Context, intent *appservice.IntentAPI, room id.R
 		}
 		readyEncryptedRooms.Store(room, true)
 	}
-	enc, err := cli.Crypto.Encrypt(ctx, room, typ, content)
+	var enc *event.EncryptedEventContent
+	// The default helper shares with every joined device. When sender devices
+	// are enabled, only the room owner needs the bot's outgoing session.
+	cfg := AppConfig.Bridge.Encryption
+	var ownerOnly bool
+	if cryptoHelper != nil && sender.UserID == as.BotMXID() {
+		ownerOnly, err = cfg.ownerOnlyPortal(ctx, room, recipient)
+		if err != nil {
+			return nil, fmt.Errorf("read encrypted portal scope: %w", err)
+		}
+	}
+	if ownerOnly {
+		enc, err = encryptForOwner(ctx, cryptoHelper.Machine(), room, recipient, typ, content)
+	} else {
+		enc, err = cli.Crypto.Encrypt(ctx, room, typ, content)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("encrypt event: %w", err)
 	}
 	if enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 {
 		return nil, fmt.Errorf("missing Megolm ciphertext")
-	}
-	sender := encryptedSender(room, recipient, intent)
-	if sender.UserID != as.BotMXID() && !cli.StateStore.IsInRoom(ctx, room, sender.UserID) {
-		senderProfiles.Delete(portalSender{room, sender.UserID})
-		return nil, fmt.Errorf("portal sender no longer joined")
 	}
 	return sender.SendMessageEvent(ctx, room, event.EventEncrypted, enc, mautrix.ReqSendEvent{Timestamp: ts})
 }

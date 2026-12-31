@@ -1,0 +1,11 @@
+{
+  "name": "max-sender-trust-test",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@matrix-org/matrix-sdk-crypto-wasm": "19.3.1"
+  },
+  "scripts": {
+    "test": "sh test.sh"
+  }
+}

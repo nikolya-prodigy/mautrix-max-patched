@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -57,8 +56,7 @@ func purgeRoomFromSynapse(ctx context.Context, roomID id.RoomID) {
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-		respBytes, _ := io.ReadAll(resp.Body)
-		log.Printf("[Purge Room Synapse] Room %s status %d: %s", roomID, resp.StatusCode, string(respBytes))
+		log.Printf("[Purge Room Synapse] status %d", resp.StatusCode)
 	} else {
 		log.Printf("[Purge Room Error] Room %s: %v", roomID, err)
 	}
@@ -80,8 +78,7 @@ func purgeMediaFromSynapse(ctx context.Context) {
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-		respBytes, _ := io.ReadAll(resp.Body)
-		log.Printf("[Purge Media Synapse] status %d: %s", resp.StatusCode, string(respBytes))
+		log.Printf("[Purge Media Synapse] status %d", resp.StatusCode)
 	}
 }
 

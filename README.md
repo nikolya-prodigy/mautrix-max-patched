@@ -233,14 +233,20 @@ Full template: [config.example.yaml](config.example.yaml).
 | `bridge.encryption.passphrase` | If E2EE | Passphrase for the Megolm crypto store (or set via `CRYPTO_PASSPHRASE`) |
 | `bridge.encryption.min_trust_level` | No | Minimum trust level: `unverified`, `cross-signed-untrusted`, `cross-signed-tofu`, `cross-signed-verified`, `verified` |
 | `bridge.encryption.allow_key_sharing` | No | Respond to `m.room_key_request` from other devices (default `false`) |
+| `bridge.encryption.signed_sender_owner` | No | Matrix ID of the portal owner. Requires `sync.encrypted_ghosts`, mandatory encryption and disabled key requests. |
+| `bridge.encryption.signed_sender_dms` | No | Use signed sender devices for this owner's linked DMs. |
+| `bridge.encryption.signed_sender_groups` | No | Use signed devices for approved authors in this owner's linked groups. No roster import. Extra authors are relayed by the bot with attribution. Turning this off keeps existing device keys. |
+| `bridge.encryption.signed_sender_room` | No | A single DM room ID for testing. Mutually exclusive with the two switches above. |
 | `bridge.encryption.require` | No | Require Megolm for relayed Matrix messages and notices. Set `allow` and `default` to true and disable key sharing. Default false. |
 | `bridge.avatar_badge` | No | Overlay MAX badge on bridged room avatars (default `true`) |
 | `bridge.preserve_deleted_messages` | No | Strike through deleted MAX messages instead of redacting them in Matrix |
 | `logging.level` / `logging.format` | No | `debug`, `info`, `warn`, `error` and `console` or `json` |
 | `sync.manual_portals` | No | Require explicit portal creation. Overrides `create_*` and implies `lazy_ghosts`. Defaults to `false`. |
+| `sync.catchup_limit` | No | Check the latest 1–500 messages per linked room for gaps on login or reconnect. Disabled by default (0). Requires `manual_portals` and `bridge.encryption.require`. The first run starts at the current time. Use `Статус` for the result. If the bot reports a truncated check, request older messages with `!история 100` in the affected room. |
+| `sync.outbox_ttl_seconds` | No | Seconds to keep unsent operations (1–86400). Zero keeps the legacy in-memory queue. Requires `manual_portals`, `bridge.encryption.require` and a crypto passphrase. Restart the bridge after changing this setting. |
 | `sync.auto_create_dms_on_message` | No | Open DMs on incoming messages. Requires `manual_portals: true`. Defaults to `false`. |
 | `sync.isolate_contacts` | No | Keep address books and searches per login. Shared Matrix ghosts use neutral names. Requires manual portals. Default `false`. |
-| `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption. |
+| `sync.encrypted_ghosts` | No | Send as the contact’s Matrix account using the bridge device for encryption by default. |
 | `sync.group_sender_limit` | No | Optional quota of distinct sender ghosts per login and group. Reservations persist across reopening. Additional authors use labeled bot messages. Set 0 for bot only. Requires manual portals. |
 | `sync.track_ghost_usage` | No | Record contact, owner and room IDs for optional cleanup checks. Defaults to `false`. |
 | `sync.lazy_ghosts` | No | Skip bulk registration of contacts and group members. Background reactions and read receipts only reuse active ghosts. Defaults to `false`. |
@@ -248,6 +254,10 @@ Full template: [config.example.yaml](config.example.yaml).
 | `sync.limit` / `initial_history_count` | No | Max chats fetched during sync and initial backfill message count |
 
 With `bridge.encryption.require`, use a private encrypted room with the bot. With `sync.encrypted_ghosts` disabled, the bot labels group messages without using the sender quota. Plain messages and stickers from Matrix are ignored. Failed encryption or unexpected recipients block delivery without a plaintext retry. Attachments are encrypted before upload and separate video thumbnails are omitted. Room names, avatars and membership remain Matrix state. This protects the Matrix leg only. Device trust still follows `min_trust_level`. Test with Go 1.25 as in the Dockerfile. A two-client test with Go 1.27 and mautrix-go 0.29.0 failed to deliver session keys.
+
+The persistent outbox encrypts text, replies, edits, reactions and locations until a send attempt begins. Photos, files and voice require a live connection. The bridge clears the payload before sending and keeps the outcome for about a day. Missing acknowledgements trigger a warning without an automatic retry.
+
+Use `!доставка` in a portal or reply with it to a specific outgoing message. Confirmation indicates MAX accepted the operation. It does not imply the recipient read it.
 
 ### CLI Flags & Environment Variables
 
@@ -306,7 +316,7 @@ Only a live message from the other participant can open a DM. Login, history, re
 
 #### Encrypted ghost senders
 
-Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_portals`, `sync.isolate_contacts`, `sync.track_ghost_usage` and an explicit `sync.group_sender_limit`. Only linked DMs get a ghost on sync. Names and DM avatars are room-specific Matrix state visible to the homeserver. Clients may warn that a ghost message was encrypted by the bot device.
+Enable `sync.encrypted_ghosts` with `bridge.encryption.require`, `sync.manual_portals`, `sync.isolate_contacts`, `sync.track_ghost_usage` and an explicit `sync.group_sender_limit`. Only linked DMs get a ghost on sync. Group senders join with their room-specific name and available MAX photo. After connecting, the bridge checks up to 20 previously reserved group senders per login for missing photos, without inviting anyone. Other authors are checked when they next send a message. Photos and names are room state visible to the homeserver. Clients may warn that a ghost message was encrypted by the bot device.
 
 Only new group messages reserve sender slots. The bot alerts the owner when the last slot is taken and labels overflow messages. In the control room use `Чаты` to find the group number, then `Лимит 5` for current usage, `Лимит 5 30` for 30 slots, `Лимит 5 все` for unlimited active authors, `Лимит 5 0` for bot only or `Лимит 5 сброс` for the YAML default. These commands do not import rosters or delete accounts.
 
@@ -331,7 +341,8 @@ Command verbs are case-insensitive (e.g., `Чаты`, `чаты`, and `ЧАТЫ`
 | Command | Description |
 |---|---|
 | `помощь` | Show help and command overview |
-| `статус` | Show MAX WebSocket, auth, portal count, and E2EE status |
+| `статус` | Show MAX WebSocket, confirmed login, portal count, and E2EE status |
+| `восстановить` | In your control room, sign in with the saved phone number after MAX rejects a session. Existing room bindings require the same MAX account. Temporary network failures retry automatically. |
 | `вход <phone>` / `регистрация <phone>` | Start browser login or registration |
 | `код <code>` / `пароль <pwd>` | Submit SMS code or 2FA cloud password (auto-redacted) |
 | `имя <First> [Last]` / `пропустить` | Set profile name or skip avatar step during registration |
@@ -470,6 +481,7 @@ go test -race -count=1 ./...
 
 ## Documentation
 
+- [MAX backup checks and Proxmox recovery (Russian)](docs/recovery-proxmox.ru.md)
 - [System Architecture](docs/architecture.md) — component diagram, multi-tenancy, database schema, E2EE & caching design.
 - [MAX Binary Protocol Specification](docs/protocol.md) — framing layout, MsgPack Ext 1, LZ4 compression, opcode overview.
 - [MAX Protocol Reverse Engineering Notes](docs/reverse-engineering.md) — detailed protocol findings, media flows, edge cases.

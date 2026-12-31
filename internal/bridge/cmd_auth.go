@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -38,6 +37,12 @@ func handleAuthCommands(c *commandContext) bool {
 			sendEncryptedNotice(ctx, evt.RoomID, "Создание комнаты отменено.")
 		} else {
 			sendEncryptedNotice(ctx, evt.RoomID, "Нет активного процесса или запроса для отмены.")
+		}
+		return true
+
+	case cmdClean == "восстановить" || cmdClean == "вход":
+		if notice := u.recoverSession(ctx, evt.Sender, evt.RoomID); notice != "" {
+			sendEncryptedNotice(ctx, evt.RoomID, notice)
 		}
 		return true
 
@@ -98,15 +103,9 @@ func handleAuthCommands(c *commandContext) bool {
 
 	case cmdClean == "выход":
 		if u != nil {
-			u.mu.Lock()
-			u.Token = ""
-			u.IsAuthed = false
-			u.mu.Unlock()
-			_ = u.SaveToDB()
+			u.Logout(ctx)
 		}
-
-		log.Printf("[Logout Command] User issued logout. Session token cleared.")
-		sendEncryptedNotice(ctx, evt.RoomID, "Выход из аккаунта выполнен. Сессия сброшена. Для нового входа введите: <code>вход &lt;номер&gt;</code>")
+		sendEncryptedNotice(ctx, evt.RoomID, "Мост отключён от MAX. "+loginHint)
 		return true
 
 	case cmdClean == "синхронизация":
@@ -124,14 +123,19 @@ func handleAuthCommands(c *commandContext) bool {
 			sendEncryptedNotice(ctx, evt.RoomID, "<b>Доступ запрещен:</b> переподключение шлюза доступно только администратору.")
 			return true
 		}
+		if u != nil {
+			u.mu.RLock()
+			client = u.MaxClient
+			u.mu.RUnlock()
+		}
 		if client == nil {
-			sendEncryptedNotice(ctx, evt.RoomID, "Ошибка: клиент MAX не инициализирован.")
+			sendEncryptedNotice(ctx, evt.RoomID, "Нет активного клиента. Отправьте <code>Восстановить</code>.")
 			return true
 		}
 		sendEncryptedNotice(ctx, evt.RoomID, "Переподключение к MAX WebSocket...")
 		go func() {
-			if err := client.Reconnect(); err != nil {
-				sendEncryptedNotice(context.Background(), evt.RoomID, fmt.Sprintf("Ошибка переподключения: %v", err))
+			if err := client.ReconnectWithRetry(); err != nil {
+				sendEncryptedNotice(context.Background(), evt.RoomID, "Подключение не подтверждено. Проверьте <code>Статус</code>.")
 			} else {
 				sendEncryptedNotice(context.Background(), evt.RoomID, "Успешно переподключено к MAX.")
 			}
@@ -139,25 +143,23 @@ func handleAuthCommands(c *commandContext) bool {
 		return true
 
 	case cmdClean == "статус":
-		userAuthed := false
 		roomsCount := 0
+		historyStatus := ""
+		authIcon, authText := "🔴", loginHint
 		if u != nil {
+			authIcon, authText = u.sessionStatus()
 			u.mu.RLock()
-			userAuthed = u.IsAuthed
-			if userAuthed {
-				for _, rID := range u.PortalRooms {
-					if rID != "" {
-						roomsCount++
-					}
+			client = u.MaxClient
+			historyStatus = u.catchupStatus
+			for cid, rID := range u.PortalRooms {
+				if rID != "" && !u.PortalIgnored[cid] {
+					roomsCount++
 				}
 			}
 			u.mu.RUnlock()
-		}
-		authIcon := "🔴"
-		authText := "Требуется вход"
-		if userAuthed {
-			authIcon = "🟢"
-			authText = "Подключен"
+			if getCDPSession(u.MXID) != nil {
+				authIcon, authText = "🟡", "Идёт вход в MAX. Следуйте подсказкам бота."
+			}
 		}
 		wsIcon := "🔴"
 		wsText := "Офлайн"
@@ -184,14 +186,14 @@ func handleAuthCommands(c *commandContext) bool {
 		sendEncryptedNotice(ctx, evt.RoomID, fmt.Sprintf("<b>Статус:</b><br/>"+
 			"%s Соединение: %s<br/>"+
 			"%s Авторизация: %s<br/>"+
-			"%s Активных комнат: %d<br/>"+
+			"%s Подключённых комнат: %d<br/>"+
 			"%s Шифрование чата: %s<br/>"+
 			"%s Шифрование порталов: %s",
 			wsIcon, wsText,
 			authIcon, authText,
 			roomsIcon, roomsCount,
 			e2eeRoomIcon, e2eeRoomText,
-			e2eePortalsIcon, e2eePortalsText))
+			e2eePortalsIcon, e2eePortalsText)+historyStatus)
 		return true
 
 	}

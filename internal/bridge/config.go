@@ -46,6 +46,8 @@ type SyncConfig struct {
 	IsolateContacts        bool `yaml:"isolate_contacts,omitempty"`
 	TrackGhostUsage        bool `yaml:"track_ghost_usage,omitempty"`
 	AutoCreateDMsOnMessage bool `yaml:"auto_create_dms_on_message,omitempty"`
+	OutboxTTLSeconds       int  `yaml:"outbox_ttl_seconds,omitempty"`
+	CatchupLimit           int  `yaml:"catchup_limit,omitempty"`
 	ManualPortals          bool `yaml:"manual_portals,omitempty"`
 	LazyGhosts             bool `yaml:"lazy_ghosts,omitempty"`
 	CreateDMs              bool `yaml:"create_dms"`
@@ -60,12 +62,16 @@ func (s *SyncConfig) useLazyGhosts() bool {
 }
 
 type EncryptionConfig struct {
-	Require         bool   `yaml:"require,omitempty"`
-	Allow           bool   `yaml:"allow"`
-	Default         bool   `yaml:"default"`
-	Passphrase      string `yaml:"passphrase,omitempty"`
-	MinTrustLevel   string `yaml:"min_trust_level,omitempty"`
-	AllowKeySharing *bool  `yaml:"allow_key_sharing,omitempty"`
+	SignedSenderGroups bool   `yaml:"signed_sender_groups,omitempty"`
+	SignedSenderDMs    bool   `yaml:"signed_sender_dms,omitempty"`
+	SignedSenderRoom   string `yaml:"signed_sender_room,omitempty"`
+	SignedSenderOwner  string `yaml:"signed_sender_owner,omitempty"`
+	Require            bool   `yaml:"require,omitempty"`
+	Allow              bool   `yaml:"allow"`
+	Default            bool   `yaml:"default"`
+	Passphrase         string `yaml:"passphrase,omitempty"`
+	MinTrustLevel      string `yaml:"min_trust_level,omitempty"`
+	AllowKeySharing    *bool  `yaml:"allow_key_sharing,omitempty"`
 }
 
 func (e EncryptionConfig) ParseMinTrustState() id.TrustState {
@@ -252,8 +258,14 @@ func LoadConfig(path string) error {
 	cfg.Bridge.DisconnectNoticeDelay = 30 * time.Second
 	cfg.Bridge.MaxVideoSizeMB = 50
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
+	cfg.Sync.OutboxTTLSeconds = 0
+	cfg.Sync.CatchupLimit = 0
 	cfg.Sync.ManualPortals = false
 	cfg.Bridge.Encryption.Require = false
+	cfg.Bridge.Encryption.SignedSenderRoom = ""
+	cfg.Bridge.Encryption.SignedSenderGroups = false
+	cfg.Bridge.Encryption.SignedSenderDMs = false
+	cfg.Bridge.Encryption.SignedSenderOwner = ""
 	cfg.Sync.EncryptedGhosts = false
 	cfg.Sync.IsolateContacts = false
 	cfg.Sync.AutoCreateDMsOnMessage = false
@@ -279,11 +291,27 @@ func LoadConfig(path string) error {
 	if enc := cfg.Bridge.Encryption; enc.Require && (!enc.Allow || !enc.Default || enc.IsKeySharingAllowed()) {
 		return fmt.Errorf("bridge.encryption.require needs allow and default enabled and allow_key_sharing disabled")
 	}
+	if n := cfg.Sync.OutboxTTLSeconds; n < 0 || n > 86400 || (n > 0 && (!cfg.Sync.ManualPortals || !cfg.Bridge.Encryption.Require || isPlaceholderSecret(cfg.ResolveCryptoPassphrase()))) {
+		return fmt.Errorf("sync.outbox_ttl_seconds must be 0..86400 and requires manual_portals, encryption.require and a crypto passphrase when enabled")
+	}
+	if n := cfg.Sync.CatchupLimit; n < 0 || n > 500 || (n > 0 && (!cfg.Sync.ManualPortals || !cfg.Bridge.Encryption.Require)) {
+		return fmt.Errorf("sync.catchup_limit must be 0..500 and requires manual_portals and encryption.require when enabled")
+	}
 	if cfg.Sync.AutoCreateDMsOnMessage && !cfg.Sync.ManualPortals {
 		return fmt.Errorf("sync.auto_create_dms_on_message requires sync.manual_portals: true")
 	}
 	if limit := cfg.Sync.GroupSenderLimit; limit != nil && (*limit < 0 || !cfg.Sync.ManualPortals) {
 		return fmt.Errorf("sync.group_sender_limit must be non-negative and requires sync.manual_portals: true")
+	}
+	if e := cfg.Bridge.Encryption; e.SignedSenderGroups || e.SignedSenderDMs || e.SignedSenderRoom != "" || e.SignedSenderOwner != "" {
+		oneRoom := strings.HasPrefix(e.SignedSenderRoom, "!") && len(e.SignedSenderRoom) > 1
+		allLinked := e.SignedSenderDMs || e.SignedSenderGroups
+		if (allLinked && e.SignedSenderRoom != "") || (!allLinked && !oneRoom) {
+			return fmt.Errorf("select a single signed DM or enable linked DMs and/or groups")
+		}
+		if _, _, err := id.UserID(e.SignedSenderOwner).Parse(); err != nil || !cfg.Sync.EncryptedGhosts || !e.Allow || !e.Require || e.IsKeySharingAllowed() {
+			return fmt.Errorf("signed senders require an owner, encrypted ghosts, required encryption and disabled key requests")
+		}
 	}
 	if cfg.Sync.EncryptedGhosts && (!cfg.Sync.ManualPortals || !cfg.Sync.IsolateContacts || !cfg.Sync.TrackGhostUsage || !cfg.Bridge.Encryption.Require || cfg.Sync.GroupSenderLimit == nil) {
 		return fmt.Errorf("sync.encrypted_ghosts requires manual_portals, isolate_contacts, track_ghost_usage, an explicit group_sender_limit and bridge.encryption.require")
