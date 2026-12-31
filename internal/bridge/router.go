@@ -337,6 +337,10 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		return
 	}
 
+	if hasChat && evt.StateKey != nil && (evt.Type.Type == rtcMember.Type || evt.Type.Type == "m.call.member" || evt.Type.Type == "io.element.call.member") {
+		user.markPortalAnswer(evt)
+		return
+	}
 	if string(evt.Sender) != botMXID {
 		_ = as.BotIntent().EnsureJoined(ctx, evt.RoomID)
 	}

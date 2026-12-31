@@ -51,6 +51,9 @@ type pendingCall struct {
 	portalService   string
 	rtcEvent        id.EventID
 	observedDecline bool
+	portalAnswered  bool
+	portalSentAt    int64
+	declineRequest  chan struct{}
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -134,13 +137,20 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 		return nil
 	}
 	if ring {
-		// Observation only. Never prepare a MAX action for the test participant.
+		// Bind the opt-in action to this MAX connection before publishing a ring.
 		cid := p.viewer ^ p.peer
 		if u.ringProbeUsed || room == u.ControlRoomID || u.PortalRooms[cid] != room || u.PortalChatTypes[cid] != "DIALOG" {
 			return nil
 		}
 		p.ringProbe = true
 		p.portalService = AppConfig.MAX.PortalRingService
+		if p.portalService != "" && AppConfig.MAX.PortalRingDecline {
+			p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
+			if p.decline == nil {
+				return nil
+			}
+			p.declineRequest = make(chan struct{}, 1)
+		}
 		u.ringProbeUsed = true
 	} else {
 		p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)

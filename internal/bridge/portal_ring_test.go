@@ -169,6 +169,9 @@ func TestObservePortalDecline(t *testing.T) {
 	evt := event.Event{ID: "$decline", Sender: u.MXID, RoomID: testRing.room, Type: event.Type{Type: "org.matrix.msc4310.rtc.decline"}}
 	evt.Mautrix.WasEncrypted = true
 	evt.Mautrix.TrustState = id.TrustStateVerified
+	evt.Mautrix.TrustSource = &id.Device{UserID: u.MXID, DeviceID: "phone"}
+	evt.Timestamp = time.Now().UnixMilli()
+	p.portalSentAt = evt.Timestamp
 	rel := map[string]any{"rel_type": "m.reference", "event_id": "$old"}
 	evt.Content.Raw = map[string]any{"m.relates_to": rel}
 	if u.observePortalDecline(&evt, cid) {
@@ -177,6 +180,12 @@ func TestObservePortalDecline(t *testing.T) {
 	rel["event_id"] = "$ring"
 	for _, edit := range []func(*event.Event){
 		func(e *event.Event) { e.Mautrix.WasEncrypted = false },
+		func(e *event.Event) { e.Mautrix.ForwardedKeys = true },
+		func(e *event.Event) { e.Mautrix.TrustSource = nil },
+		func(e *event.Event) { e.Timestamp -= 12000 },
+		func(e *event.Event) {
+			e.Mautrix.TrustSource = &id.Device{UserID: "@other:example.org", DeviceID: "phone"}
+		},
 		func(e *event.Event) { e.Mautrix.TrustState = id.TrustStateDeviceKeyMismatch },
 		func(e *event.Event) { e.RoomID = "!other" },
 		func(e *event.Event) { e.Sender = "@other:example.org" },
@@ -190,5 +199,58 @@ func TestObservePortalDecline(t *testing.T) {
 	}
 	if u.observePortalDecline(&evt, cid+1) || !u.observePortalDecline(&evt, cid) || u.observePortalDecline(&evt, cid) || p.ctx.Err() != nil || p.decline != nil {
 		t.Fatal("decline must be observed only once, without side effects")
+	}
+}
+
+func TestDeclineOnlyOnceWhileRinging(t *testing.T) {
+	for _, mode := range []string{"active", "answered", "closed", "changed", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			u, _ := setupDeclineTest(t)
+			AppConfig.MAX.ExperimentalCallDeclineFor = ""
+			AppConfig.MAX.CallProbeFor = string(u.MXID)
+			AppConfig.MAX.CallProbeUntil = time.Now().Add(time.Minute)
+			AppConfig.MAX.RingProbeRoom = string(testRing.room)
+			AppConfig.MAX.PortalRingService = "https://example.org/focus"
+			AppConfig.MAX.PortalRingDecline = true
+			cid := u.MaxViewerID ^ 7101
+			u.PortalRooms[cid] = testRing.room
+			u.PortalChatTypes[cid] = "DIALOG"
+			p := u.offerCallDecline(callNotice{caller: 7101, conversation: dmConversation}, testRing.room)
+			if p == nil || p.decline == nil || p.declineRequest == nil {
+				t.Fatal("missing bound action")
+			}
+			defer u.finishCall(p)
+			calls := 0
+			p.decline = func(ctx context.Context) error { calls++; return nil }
+			p.rtcEvent = "$ring"
+			p.portalSentAt = time.Now().UnixMilli()
+			evt := event.Event{ID: "$decline", Sender: u.MXID, RoomID: testRing.room, Timestamp: p.portalSentAt, Type: event.Type{Type: "org.matrix.msc4310.rtc.decline"}}
+			evt.Mautrix.WasEncrypted = true
+			evt.Mautrix.TrustState = id.TrustStateVerified
+			evt.Mautrix.TrustSource = &id.Device{UserID: u.MXID, DeviceID: "phone"}
+			evt.Content.Raw = map[string]any{"m.relates_to": map[string]any{"rel_type": "m.reference", "event_id": "$ring"}}
+			if !u.observePortalDecline(&evt, cid) || u.observePortalDecline(&evt, cid) {
+				t.Fatal("duplicate")
+			}
+			select {
+			case <-p.declineRequest:
+			default:
+				t.Fatal("missing action")
+			}
+			switch mode {
+			case "answered":
+				u.markPortalAnswer(&event.Event{Sender: u.MXID, RoomID: p.room, Type: rtcMember, Content: event.Content{Raw: map[string]any{"device_id": "OTHER"}}})
+			case "closed":
+				u.finishCall(p)
+			case "disabled":
+				AppConfig.MAX.PortalRingDecline = false
+			}
+			for range 2 {
+				u.forwardPortalDecline(p, func() bool { return mode != "changed" })
+			}
+			if (mode == "active" && calls != 1) || (mode != "active" && calls != 0) {
+				t.Fatal(calls)
+			}
+		})
 	}
 }

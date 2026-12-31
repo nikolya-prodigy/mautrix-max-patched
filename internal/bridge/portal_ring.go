@@ -175,6 +175,9 @@ func (u *User) runPortalRing(p *pendingCall, fallback event.MessageEventContent)
 		return
 	}
 	stage = "notify"
+	u.mu.Lock()
+	p.portalSentAt = time.Now().UnixMilli()
+	u.mu.Unlock()
 	evtID := r.notify(ctx, parent, func() bool { return valid(parent) })
 	if evtID == "" {
 		return
@@ -185,7 +188,11 @@ func (u *User) runPortalRing(p *pendingCall, fallback event.MessageEventContent)
 	}
 	u.mu.Unlock()
 	callProbeLog.Print("portal=sent")
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-p.declineRequest:
+		u.forwardPortalDecline(p, func() bool { return valid(parent) })
+	}
 	stage = "done"
 }
 
@@ -215,8 +222,9 @@ func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() 
 	return res.EventID
 }
 
-// Observe only. The relation may be copied from the outer Matrix event by
-// the SDK. It must not be used by itself to authorize a MAX-side action.
+// The SDK may restore a relation from the outer event. A matching reference
+// alone is never authorization. Also check the decrypted type, device, timing,
+// active owner and original MAX login. The worker rechecks live room state.
 func (u *User) observePortalDecline(evt *event.Event, cid int64) bool {
 	if u == nil || evt == nil || evt.Type.Type != "org.matrix.msc4310.rtc.decline" || evt.ID == "" || evt.StateKey != nil ||
 		!evt.Mautrix.WasEncrypted || evt.Mautrix.TrustState <= id.TrustStateUnset || evt.Sender != u.MXID || !u.ringProbeEnabled() {
@@ -235,6 +243,55 @@ func (u *User) observePortalDecline(evt *event.Event, cid int64) bool {
 		string(p.room) != AppConfig.MAX.RingProbeRoom || cid != p.viewer^p.peer || u.PortalRooms[cid] != p.room || u.PortalChatTypes[cid] != "DIALOG" || !u.callRoomMatchesLocked(p) {
 		return false
 	}
+	eligible := p.authorizedDecline(evt)
+	callProbeLog.Printf("portal_eligible=%t", eligible)
+	if !eligible {
+		return false
+	}
 	p.observedDecline = true
+	if p.declineRequest != nil {
+		p.declineRequest <- struct{}{}
+	}
 	return true
+}
+
+func (p *pendingCall) authorizedDecline(evt *event.Event) bool {
+	d := evt.Mautrix.TrustSource
+	now := time.Now().UnixMilli()
+	return !p.portalAnswered && p.portalSentAt > 0 && evt.Timestamp >= p.portalSentAt-1000 &&
+		evt.Timestamp >= now-10000 && evt.Timestamp <= now+3000 && !evt.Mautrix.ForwardedKeys &&
+		evt.Mautrix.TrustState >= id.TrustStateCrossSignedTOFU && d != nil &&
+		d.DeviceID != "" && d.UserID == evt.Sender && !d.Deleted
+}
+
+// A decline on a second device must not interrupt an answered call, even
+// after the first device has left and the room looks idle again.
+func (u *User) markPortalAnswer(evt *event.Event) {
+	if evt.Sender != u.MXID || len(evt.Content.Raw) == 0 || !u.ringProbeEnabled() {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if p := u.pendingCall; p != nil && p.portalService != "" && p.room == evt.RoomID {
+		p.portalAnswered = true
+	}
+}
+
+func (u *User) forwardPortalDecline(p *pendingCall, valid func() bool) {
+	if !AppConfig.MAX.PortalRingDecline || !u.currentRing(p) || !valid() {
+		return
+	}
+	u.mu.Lock()
+	ok := u.pendingCall == p && p.ringProbe && p.observedDecline && !p.portalAnswered &&
+		!p.claimed && p.decline != nil && p.rtcEvent != "" && p.ctx.Err() == nil &&
+		u.callRoomMatchesLocked(p) && u.ringProbeEnabled() && AppConfig.MAX.PortalRingDecline
+	if ok {
+		p.claimed = true
+	}
+	u.mu.Unlock()
+	if !ok {
+		return
+	}
+	err := p.decline(p.ctx)
+	callProbeLog.Printf("portal_ack=%t", err == nil)
 }

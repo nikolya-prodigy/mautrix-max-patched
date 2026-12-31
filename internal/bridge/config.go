@@ -33,6 +33,7 @@ type AppserviceConfig struct {
 }
 
 type MaxConfig struct {
+	PortalRingDecline          bool      `yaml:"portal_ring_decline,omitempty"`
 	PortalRingService          string    `yaml:"portal_ring_service,omitempty"`
 	RingProbeRoom              string    `yaml:"ring_probe_room,omitempty"`
 	CallProbeFor               string    `yaml:"call_probe_for,omitempty"`
@@ -128,6 +129,9 @@ func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) erro
 		return fmt.Errorf("config is nil")
 	}
 
+	if c.MAX.PortalRingDecline && c.MAX.PortalRingService == "" {
+		return fmt.Errorf("max.portal_ring_decline requires a scoped portal ring probe")
+	}
 	if service := c.MAX.PortalRingService; service != "" {
 		v, err := url.Parse(service)
 		if err != nil || v.Scheme != "https" || v.Hostname() == "" || v.User != nil || v.RawQuery != "" || v.Fragment != "" || c.MAX.RingProbeRoom == "" || !c.Sync.EncryptedGhosts || !c.Bridge.Encryption.signedRoom(id.RoomID(c.MAX.RingProbeRoom), id.UserID(c.MAX.CallProbeFor)) {
@@ -272,6 +276,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.OutboxTTLSeconds = 0
 	cfg.Sync.CatchupLimit = 0
+	cfg.MAX.PortalRingDecline = false
 	cfg.MAX.PortalRingService = ""
 	cfg.MAX.RingProbeRoom = ""
 	cfg.MAX.CallProbeFor = ""
