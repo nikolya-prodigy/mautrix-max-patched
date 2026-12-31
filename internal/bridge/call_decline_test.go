@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"maps"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/papaklim/mautrix-max/pkg/maxgo"
@@ -233,5 +235,49 @@ func TestWebCallDMVariants(t *testing.T) {
 		if p != nil {
 			u.finishCall(p)
 		}
+	}
+}
+
+func TestOneShotRingProbe(t *testing.T) {
+	u, evt := setupDeclineTest(t)
+	var buf bytes.Buffer
+	old := callProbeLog.Writer()
+	callProbeLog.SetOutput(&buf)
+	t.Cleanup(func() { callProbeLog.SetOutput(old) })
+	AppConfig.MAX.ExperimentalCallDeclineFor = ""
+	AppConfig.MAX.CallProbeFor = string(u.MXID)
+	AppConfig.MAX.CallProbeUntil = time.Now().Add(time.Minute)
+	evt.RoomID = "!dm:example.test"
+	AppConfig.MAX.RingProbeRoom = string(evt.RoomID)
+	c := callNotice{conversation: dmConversation, caller: 7101}
+	cid := u.MaxViewerID ^ c.caller
+	u.PortalRooms[cid] = evt.RoomID
+	u.PortalChatTypes[cid] = "DIALOG"
+	if u.callProbeEnabled() || u.offerCallDecline(c, u.ControlRoomID) != nil {
+		t.Fatal("scope")
+	}
+	c.video = true
+	if u.offerCallDecline(c, evt.RoomID) != nil {
+		t.Fatal("video")
+	}
+	c.video = false
+	p := u.offerCallDecline(c, evt.RoomID)
+	if p == nil || p.decline != nil || !p.ringProbe {
+		t.Fatal("expected observation only")
+	}
+	u.bindCall(p, "$ring")
+	u.bindCall(p, "$again")
+	other := "a" + dmConversation[1:]
+	u.endCallFromData(map[string]any{"conversationId": other})
+	if p.ctx.Err() != nil || u.claimCall(evt) != nil {
+		t.Fatal("unrelated end or claim")
+	}
+	u.endCallFromData(map[string]any{"conversationId": dmConversation})
+	c.conversation = "b" + dmConversation[1:]
+	if p.ctx.Err() == nil || u.offerCallDecline(c, evt.RoomID) != nil {
+		t.Fatal("did not stop permanently")
+	}
+	if buf.String() != "[CallProbe] ring=start\n[CallProbe] ring=remote_end\n[CallProbe] ring=stop\n" {
+		t.Fatal("unexpected markers")
 	}
 }

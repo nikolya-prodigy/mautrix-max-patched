@@ -15,6 +15,14 @@ import (
 var callProbeLog = log.New(os.Stderr, "[CallProbe] ", 0)
 
 func (u *User) callProbeEnabled() bool {
+	return AppConfig.MAX.RingProbeRoom == "" && u.probeOwnerActive()
+}
+
+func (u *User) ringProbeEnabled() bool {
+	return AppConfig.MAX.RingProbeRoom != "" && AppConfig.MAX.ExperimentalCallDeclineFor == "" && u.probeOwnerActive()
+}
+
+func (u *User) probeOwnerActive() bool {
 	return u != nil && u.MXID != "" && string(u.MXID) == AppConfig.MAX.CallProbeFor &&
 		AppConfig.Sync.ManualPortals && AppConfig.Bridge.Encryption.Require &&
 		time.Now().Before(AppConfig.MAX.CallProbeUntil)

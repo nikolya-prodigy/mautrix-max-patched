@@ -211,7 +211,7 @@ func (u *User) notifyCall(ctx context.Context, c callNotice) {
 		sendE2EEEvent(ctx, room, content)
 		return
 	}
-	if offer != nil {
+	if offer != nil && !offer.ringProbe {
 		content.Body += "\nЧтобы сбросить звонок, выберите «Ответить» на этом сообщении и в течение 30 секунд отправьте команду\n!Отклонить"
 	}
 	resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)

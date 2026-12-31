@@ -32,6 +32,7 @@ type AppserviceConfig struct {
 }
 
 type MaxConfig struct {
+	RingProbeRoom              string    `yaml:"ring_probe_room,omitempty"`
 	CallProbeFor               string    `yaml:"call_probe_for,omitempty"`
 	CallProbeUntil             time.Time `yaml:"call_probe_until,omitempty"`
 	ExperimentalCallDeclineFor string    `yaml:"experimental_call_decline_for,omitempty"`
@@ -125,6 +126,9 @@ func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) erro
 		return fmt.Errorf("config is nil")
 	}
 
+	if room := c.MAX.RingProbeRoom; room != "" && (!strings.HasPrefix(room, "!") || len(room) < 2 || c.MAX.CallProbeFor == "" || c.MAX.ExperimentalCallDeclineFor != "") {
+		return fmt.Errorf("max.ring_probe_room requires one room ID, a timed owner probe and disabled call decline")
+	}
 	if user := c.MAX.CallProbeFor; user != "" {
 		local, server, err := id.UserID(user).Parse()
 		if err != nil || local == "" || server == "" || c.MAX.CallProbeUntil.IsZero() ||
@@ -260,6 +264,10 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.OutboxTTLSeconds = 0
 	cfg.Sync.CatchupLimit = 0
+	cfg.MAX.RingProbeRoom = ""
+	cfg.MAX.CallProbeFor = ""
+	cfg.MAX.CallProbeUntil = time.Time{}
+	cfg.MAX.ExperimentalCallDeclineFor = ""
 	cfg.Sync.ManualPortals = false
 	cfg.Bridge.Encryption.Require = false
 	cfg.Bridge.Encryption.SignedSenderRoom = ""

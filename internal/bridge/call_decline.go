@@ -47,6 +47,7 @@ type pendingCall struct {
 	cancel       context.CancelFunc
 	decline      func(context.Context) error
 	claimed      bool
+	ringProbe    bool
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -116,7 +117,8 @@ func validCallChat(data map[string]any, chat int64) bool {
 }
 
 func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
-	if c.conversation == "" || c.missed || c.chat < 0 || !u.callDeclineEnabled() {
+	ring := u.ringProbeEnabled() && string(room) == AppConfig.MAX.RingProbeRoom && !c.video
+	if !maxgo.IsCallConversationID(c.conversation) || c.missed || c.chat < 0 || (!ring && !u.callDeclineEnabled()) {
 		return nil
 	}
 	u.mu.Lock()
@@ -128,9 +130,19 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 	if _, closed := closedCalls.Load(closedCallKey{u.MXID, p.viewer, strings.ToLower(p.conversation)}); closed || !u.callRoomMatchesLocked(p) {
 		return nil
 	}
-	p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
-	if p.decline == nil {
-		return nil
+	if ring {
+		// Observation only. Never prepare a MAX action for the test participant.
+		cid := p.viewer ^ p.peer
+		if u.ringProbeUsed || room == u.ControlRoomID || u.PortalRooms[cid] != room || u.PortalChatTypes[cid] != "DIALOG" {
+			return nil
+		}
+		p.ringProbe = true
+		u.ringProbeUsed = true
+	} else {
+		p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
+		if p.decline == nil {
+			return nil
+		}
 	}
 	u.clearPendingCallLocked()
 	p.ctx, p.cancel = context.WithTimeout(context.Background(), callReplyWindow)
@@ -141,6 +153,9 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 
 func (u *User) clearPendingCallLocked() {
 	if p := u.pendingCall; p != nil {
+		if p.ringProbe && p.notice != "" {
+			callProbeLog.Print("ring=stop")
+		}
 		u.pendingCall = nil
 		p.cancel()
 	}
@@ -157,14 +172,21 @@ func (u *User) finishCall(p *pendingCall) {
 func (u *User) bindCall(p *pendingCall, notice id.EventID) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.pendingCall == p {
+	if u.pendingCall == p && p.notice == "" && notice != "" && p.ctx.Err() == nil {
+		if p.ringProbe {
+			if !u.ringProbeEnabled() || !u.callRoomMatchesLocked(p) {
+				u.clearPendingCallLocked()
+				return
+			}
+			callProbeLog.Print("ring=start")
+		}
 		p.notice = notice
 	}
 }
 
 func (u *User) endCallFromData(data map[string]any) {
 	conversation, _ := data["conversationId"].(string)
-	if !u.callDeclineEnabled() || !maxgo.IsCallConversationID(conversation) {
+	if (!u.callDeclineEnabled() && !u.ringProbeEnabled()) || !maxgo.IsCallConversationID(conversation) {
 		return
 	}
 	u.mu.Lock()
@@ -172,6 +194,9 @@ func (u *User) endCallFromData(data map[string]any) {
 	closedCalls.Store(closedCallKey{u.MXID, u.MaxViewerID, strings.ToLower(conversation)}, true)
 	if p := u.pendingCall; p != nil && strings.EqualFold(p.conversation, conversation) {
 		active := !p.claimed && p.ctx.Err() == nil
+		if active && p.ringProbe && p.notice != "" {
+			callProbeLog.Print("ring=remote_end")
+		}
 		u.clearPendingCallLocked()
 		if u.callProbeEnabled() {
 			callProbeLog.Printf("remote_end=true cancelled_active=%t", active)
@@ -191,7 +216,7 @@ func (u *User) claimCall(evt *event.Event) *pendingCall {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	p := u.pendingCall
-	if p == nil || p.claimed || p.ctx.Err() != nil || p.room != evt.RoomID || p.notice == "" ||
+	if p == nil || p.ringProbe || p.claimed || p.ctx.Err() != nil || p.room != evt.RoomID || p.notice == "" ||
 		p.notice != msg.RelatesTo.InReplyTo.EventID || !u.callRoomMatchesLocked(p) {
 		return nil
 	}

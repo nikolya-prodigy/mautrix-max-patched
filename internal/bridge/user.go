@@ -64,8 +64,9 @@ type User struct {
 	SpaceRoomID   id.RoomID
 	IsAuthed      bool
 
-	MaxClient   *maxgo.Client
-	pendingCall *pendingCall
+	MaxClient     *maxgo.Client
+	pendingCall   *pendingCall
+	ringProbeUsed bool
 
 	// In-memory portal caches
 	PortalRooms         map[int64]id.RoomID
