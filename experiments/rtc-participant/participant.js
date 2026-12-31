@@ -1,3 +1,4 @@
+import { delayRing } from "./ring.js";
 import { ownerDeclined, selectPeer } from "./scope.js";
 import { createClient } from "matrix-js-sdk";
 import { Room, RoomEvent, BaseKeyProvider, Track } from "livekit-client";
@@ -195,6 +196,21 @@ window.run = async (opts) => {
         lk.remoteParticipants.size
       )
         throw Error("busy");
+      if (opts.delayRing) {
+        delayRing(session, {
+          wait: () => pause(4000),
+          active: (eventId) => {
+            const members = session.memberships;
+            return !done && !window.finished && !seen && check() &&
+              room.getJoinedMembers().some((m) => m.userId === owner) &&
+              room.getJoinRule() === "invite" &&
+              session.isJoined() && members.length === 1 &&
+              members[0].userId === userId && members[0].deviceId === deviceId &&
+              members[0].eventId === eventId && !lk.remoteParticipants.size;
+          },
+          stopped: () => { if (!done) void window.finish(); },
+        });
+      }
       session.once("did_send_call_notification", ({ event_id }) => {
         if (done) return;
         notificationId = event_id;

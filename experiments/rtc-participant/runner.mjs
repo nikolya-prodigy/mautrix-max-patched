@@ -54,6 +54,7 @@ if (
 )
   throw Error("localRoute must be a private IPv4 address");
 config.ring = process.env.RTC_RING === "once";
+config.delayRing = config.ring && process.env.RTC_DELAY_RING === "yes";
 const result = await build({
   entryPoints: ["participant.js"],
   bundle: true,
