@@ -136,9 +136,13 @@ func TestRingRemoteEndBeforeNotify(t *testing.T) {
 
 func TestPortalNotification(t *testing.T) {
 	now := time.Now()
-	body := ringContent("$active", now, 12*time.Second)
+	body := testRing.ringContent("$active", now, 12*time.Second)
 	if body["slot_id"] != "m.call#ROOM" || body["lifetime"] != int64(12000) || body["sender_ts"] != now.UnixMilli() || body["notification_type"] != "ring" || body["m.call.intent"] != "audio" {
 		t.Fatal("wrong notification")
+	}
+	mentions, err := json.Marshal(body["m.mentions"])
+	if err != nil || string(mentions) != `{"user_ids":["@owner:example.org"]}` {
+		t.Fatal("must target the owner only")
 	}
 	rel := body["m.relates_to"].(map[string]any)
 	if rel["event_id"] != id.EventID("$active") || rel["rel_type"] != "m.reference" {

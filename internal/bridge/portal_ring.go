@@ -30,10 +30,12 @@ func (r portalRing) member(service string) map[string]any {
 	}
 }
 
-func ringContent(parent id.EventID, now time.Time, remaining time.Duration) map[string]any {
+// A bridged contact may not have permission to notify @room. Address
+// only the portal owner, inside the encrypted event.
+func (r portalRing) ringContent(parent id.EventID, now time.Time, remaining time.Duration) map[string]any {
 	return map[string]any{
 		"slot_id": "m.call#ROOM", "msc4354_sticky_key": "m.call#ROOM", "notification_type": "ring",
-		"m.mentions":   map[string]any{"room": true, "user_ids": []string{}},
+		"m.mentions":   event.Mentions{UserIDs: []id.UserID{r.owner}},
 		"m.relates_to": map[string]any{"event_id": parent, "rel_type": "m.reference"},
 		"sender_ts":    now.UnixMilli(), "lifetime": remaining.Milliseconds(), "m.call.intent": "audio",
 	}
@@ -201,7 +203,7 @@ func (r portalRing) notify(ctx context.Context, parent id.EventID, valid func() 
 	if !ok || deadline.Sub(now) < 2*time.Second {
 		return ""
 	}
-	enc, err := d.encrypt(ctx, r.room, r.owner, rtcNotification, ringContent(parent, now, deadline.Sub(now)))
+	enc, err := d.encrypt(ctx, r.room, r.owner, rtcNotification, r.ringContent(parent, now, deadline.Sub(now)))
 	if err != nil || enc == nil || enc.Algorithm != id.AlgorithmMegolmV1 || len(enc.MegolmCiphertext) == 0 ||
 		enc.RelatesTo == nil || enc.RelatesTo.EventID != parent || !valid() || ctx.Err() != nil || time.Until(deadline) < time.Second {
 		return ""
