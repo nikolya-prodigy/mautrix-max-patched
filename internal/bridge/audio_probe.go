@@ -3,7 +3,9 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"math/big"
 	"os"
 	"os/exec"
 	"strconv"
@@ -80,43 +82,100 @@ func prepareAudioProbe(p *pendingCall, vcp string) func(context.Context) error {
 	})
 }
 
-func (u *User) claimAudioProbe(evt *event.Event) *pendingCall {
-	if evt == nil || u == nil || !AppConfig.MAX.AudioProbe || !u.ringProbeEnabled() || evt.ID == "" || evt.Type != event.EventMessage ||
-		evt.Sender != u.MXID || evt.StateKey != nil || string(evt.RoomID) != AppConfig.MAX.RingProbeRoom || !evt.Mautrix.WasEncrypted || evt.Mautrix.ForwardedKeys ||
-		evt.Mautrix.TrustState < id.TrustStateCrossSignedTOFU || evt.Mautrix.TrustSource == nil || evt.Mautrix.TrustSource.UserID != u.MXID ||
-		evt.Mautrix.TrustSource.DeviceID == "" || evt.Mautrix.TrustSource.Deleted {
+// A per-call number is an alternative to Matrix reply metadata, never a
+// substitute for the authenticated sender, trusted device or room checks.
+func newAudioCode() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatInt(100000+n.Int64(), 10)
+}
+
+func audioCommand(body string) []string {
+	fields := strings.Fields(cleanMatrixReplyBody(strings.TrimSpace(body)))
+	if len(fields) == 0 || !strings.EqualFold(fields[0], "!тестзвука") {
 		return nil
 	}
+	return fields
+}
+
+const (
+	audioInactive  = "Нет активного тестового звонка в этом чате."
+	audioUntrusted = "Мост не смог подтвердить устройство отправителя. Вызов не принят."
+	audioExpired   = "Прошло больше 30 секунд. Мост не принял вызов."
+	audioMissing   = "Нужен номер из текущего уведомления. Отправьте строку с командой и номером целиком или ответьте с цитатой."
+	audioMismatch  = "Номер или цитата не относятся к текущему звонку. Проверьте последнее уведомление."
+	audioOld       = "Сообщение пришло с задержкой или время события неверно. Вызов не принят."
+	audioEdited    = "Отправьте команду новым сообщением без редактирования."
+	audioClaimed   = "Команда для этого вызова уже принята."
+)
+
+func (u *User) claimAudioProbe(evt *event.Event) (*pendingCall, string) {
+	if evt == nil || u == nil || !AppConfig.MAX.AudioProbe || !u.ringProbeEnabled() ||
+		evt.Sender != u.MXID || string(evt.RoomID) != AppConfig.MAX.RingProbeRoom {
+		return nil, audioInactive
+	}
+	if evt.ID == "" || evt.Type.Type != event.EventMessage.Type || evt.StateKey != nil ||
+		!evt.Mautrix.WasEncrypted || evt.Mautrix.ForwardedKeys ||
+		evt.Mautrix.TrustState < id.TrustStateCrossSignedTOFU || evt.Mautrix.TrustSource == nil ||
+		evt.Mautrix.TrustSource.UserID != u.MXID || evt.Mautrix.TrustSource.DeviceID == "" ||
+		evt.Mautrix.TrustSource.Deleted {
+		return nil, audioUntrusted
+	}
 	msg := evt.Content.AsMessage()
+	rel := msg.RelatesTo
 	if msg.MsgType != event.MsgText || msg.NewContent != nil || evt.Content.Raw["m.new_content"] != nil ||
-		!strings.EqualFold(cleanMatrixReplyBody(strings.TrimSpace(msg.Body)), "!тестзвука") ||
-		msg.RelatesTo == nil || msg.RelatesTo.InReplyTo == nil || msg.RelatesTo.Type == event.RelReplace {
-		return nil
+		(rel != nil && rel.Type == event.RelReplace) {
+		return nil, audioEdited
+	}
+	fields := audioCommand(msg.Body)
+	if len(fields) == 0 || len(fields) > 2 {
+		return nil, audioMissing
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	p := u.pendingCall
 	now := time.Now()
-	if p == nil || p.audio == nil || !p.ringProbe || p.claimed || p.ctx.Err() != nil ||
-		p.room != evt.RoomID || p.notice == "" || msg.RelatesTo.InReplyTo.EventID != p.notice ||
-		!u.callRoomMatchesLocked(p) || u.PortalRooms[p.viewer^p.peer] != p.room || u.PortalChatTypes[p.viewer^p.peer] != "DIALOG" ||
-		now.Sub(p.audioOffered) >= callReplyWindow || evt.Timestamp < p.audioOffered.UnixMilli()-1000 ||
-		evt.Timestamp < now.UnixMilli()-10000 || evt.Timestamp > now.UnixMilli()+3000 {
-		return nil
+	if p == nil || p.audio == nil || !p.ringProbe || p.ctx.Err() != nil ||
+		p.room != evt.RoomID || p.notice == "" || !u.callRoomMatchesLocked(p) ||
+		u.PortalRooms[p.viewer^p.peer] != p.room || u.PortalChatTypes[p.viewer^p.peer] != "DIALOG" {
+		return nil, audioInactive
+	}
+	if p.claimed {
+		return nil, audioClaimed
+	}
+	if now.Sub(p.audioOffered) >= callReplyWindow {
+		return nil, audioExpired
+	}
+	if evt.Timestamp < p.audioOffered.UnixMilli()-1000 || evt.Timestamp < now.UnixMilli()-10000 ||
+		evt.Timestamp > now.UnixMilli()+3000 {
+		return nil, audioOld
+	}
+	quoted := rel != nil && rel.InReplyTo != nil
+	if quoted && rel.InReplyTo.EventID != p.notice {
+		return nil, audioMismatch
+	}
+	if len(fields) == 2 {
+		if p.audioCode == "" || fields[1] != p.audioCode {
+			return nil, audioMismatch
+		}
+	} else if !quoted {
+		return nil, audioMissing
 	}
 	p.claimed = true
-	return p
+	return p, ""
 }
 
 func handleAudioProbe(ctx context.Context, u *User, evt *event.Event, body string) bool {
-	if !strings.EqualFold(cleanMatrixReplyBody(strings.TrimSpace(body)), "!тестзвука") {
+	if audioCommand(body) == nil {
 		return false
 	}
-	p := u.claimAudioProbe(evt)
+	p, reason := u.claimAudioProbe(evt)
 	if p == nil {
-		if u != nil && u.ringProbeEnabled() && string(evt.RoomID) == AppConfig.MAX.RingProbeRoom {
+		if evt != nil && u != nil && u.MXID == evt.Sender && AppConfig.MAX.AudioProbe && u.ringProbeEnabled() && string(evt.RoomID) == AppConfig.MAX.RingProbeRoom {
 			callProbeLog.Print("audio=not_bound")
-			sendEncryptedNotice(ctx, evt.RoomID, "Нет подтверждённого теста. Ответьте на текущее уведомление о звонке с доверенного устройства.")
+			sendEncryptedNotice(ctx, evt.RoomID, reason)
 		}
 		return true
 	}

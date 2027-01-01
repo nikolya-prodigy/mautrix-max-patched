@@ -10,6 +10,10 @@ import (
 )
 
 func TestExplicitAudioReply(t *testing.T) {
+	t.Run("reply", func(t *testing.T) { checkExplicitAudio(t, false) })
+	t.Run("number", func(t *testing.T) { checkExplicitAudio(t, true) })
+}
+func checkExplicitAudio(t *testing.T, useCode bool) {
 	u, evt := setupDeclineTest(t)
 	AppConfig.MAX.ExperimentalCallDeclineFor = ""
 	AppConfig.MAX.CallProbeFor = string(u.MXID)
@@ -33,7 +37,7 @@ func TestExplicitAudioReply(t *testing.T) {
 	p.audio = func(context.Context) error { return nil }
 	p.audioOffered = time.Now()
 	u.bindCall(p, "$ring")
-	if u.claimAudioProbe(evt) != nil {
+	if got, _ := u.claimAudioProbe(evt); got != nil {
 		t.Fatal("off by default")
 	}
 	AppConfig.MAX.AudioProbe = true
@@ -48,21 +52,44 @@ func TestExplicitAudioReply(t *testing.T) {
 	} {
 		x := *evt
 		edit(&x)
-		if u.claimAudioProbe(&x) != nil {
+		if got, _ := u.claimAudioProbe(&x); got != nil {
 			t.Fatal("unexpected permission")
 		}
 	}
 	msg.RelatesTo.InReplyTo.EventID = "$old"
-	if u.claimAudioProbe(evt) != nil {
+	if got, _ := u.claimAudioProbe(evt); got != nil {
 		t.Fatal("stale reply")
 	}
 	msg.RelatesTo.InReplyTo.EventID = "$ring"
 	msg.NewContent = &event.MessageEventContent{}
-	if u.claimAudioProbe(evt) != nil {
+	if got, _ := u.claimAudioProbe(evt); got != nil {
 		t.Fatal("edit")
 	}
 	msg.NewContent = nil
-	if u.claimAudioProbe(evt) != p || u.claimAudioProbe(evt) != nil {
+	p.audioCode = newAudioCode()
+	if len(p.audioCode) != 6 {
+		t.Fatal("missing number")
+	}
+	if useCode {
+		msg.RelatesTo = nil
+		msg.Body = "!тестзвука"
+		if got, reason := u.claimAudioProbe(evt); got != nil || reason != audioMissing {
+			t.Fatal("unbound request")
+		}
+		msg.Body += " 000000"
+		if got, reason := u.claimAudioProbe(evt); got != nil || reason != audioMismatch {
+			t.Fatal("wrong number")
+		}
+		msg.Body = "!Тестзвука " + p.audioCode
+		p.audioOffered = time.Now().Add(-31 * time.Second)
+		if got, reason := u.claimAudioProbe(evt); got != nil || reason != audioExpired {
+			t.Fatal("too late")
+		}
+		p.audioOffered = time.Now()
+	}
+	first, _ := u.claimAudioProbe(evt)
+	second, reason := u.claimAudioProbe(evt)
+	if first != p || second != nil || reason != audioClaimed {
 		t.Fatal("must allow only once")
 	}
 }

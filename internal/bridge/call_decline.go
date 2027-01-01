@@ -56,6 +56,7 @@ type pendingCall struct {
 	declineRequest  chan struct{}
 	audio           func(context.Context) error
 	audioOffered    time.Time
+	audioCode       string
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -156,6 +157,10 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 		if AppConfig.MAX.AudioProbe {
 			p.audio = prepareAudioProbe(p, c.audioVCP)
 			if p.audio == nil {
+				return nil
+			}
+			p.audioCode = newAudioCode()
+			if p.audioCode == "" {
 				return nil
 			}
 			p.audioOffered = time.Now()
