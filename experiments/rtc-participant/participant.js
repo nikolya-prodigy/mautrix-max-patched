@@ -1,3 +1,4 @@
+import { openAudioLink } from "./audio-link.js";
 import { delayRing } from "./ring.js";
 import { ownerDeclined, selectPeer } from "./scope.js";
 import { createClient } from "matrix-js-sdk";
@@ -12,6 +13,9 @@ window.run = async (opts) => {
     session,
     lk,
     ac,
+    link,
+    linkPeer,
+    linkDeadline,
     ring,
     monitor,
     deadline,
@@ -41,6 +45,7 @@ window.run = async (opts) => {
     window.finished = done = true;
     ready = false;
     clearTimeout(deadline);
+    clearTimeout(linkDeadline);
     clearInterval(monitor);
     clearInterval(ring);
     abort.abort();
@@ -258,6 +263,19 @@ window.run = async (opts) => {
       ac = new AudioContext({ sampleRate: 48000 });
       await ac.resume();
       checkpoint();
+      if (opts.audioLink) {
+        linkDeadline = setTimeout(() => void window.finish(), 40000);
+        link = await openAudioLink(ac, abort.signal, () => void window.finish());
+        checkpoint();
+        if (!ready) return void window.finish();
+        const pub = await lk.localParticipant.publishTrack(
+          link.track, { source: Track.Source.Microphone, dtx: false },
+        );
+        checkpoint();
+        if (!pub.isEncrypted) return void window.finish();
+        await report("audio link encrypted");
+        return;
+      }
       const dest = ac.createMediaStreamDestination();
       const tone = () => {
         if (!ready || done) return;
@@ -306,7 +324,7 @@ window.run = async (opts) => {
         userId,
         deviceId,
       });
-      if (!check() || !allowed) {
+      if (!check() || !allowed || (opts.audioLink && room.getJoinRule() !== "invite")) {
         report("outside test scope");
         ready = false;
         window.finished = true;
@@ -342,14 +360,34 @@ window.run = async (opts) => {
         remoteKey === p.identity &&
         lk.isE2EEEnabled
       );
+      if (opts.audioLink && linkPeer &&
+          (!ready || p.identity !== linkPeer || !session.isJoined() ||
+            !room.getJoinedMembers().some((m) => m.userId === owner))) {
+        void window.finish();
+        return;
+      }
       if (!ready) return;
-      for (const pub of p.audioTrackPublications.values())
-        if (pub.isEncrypted && !pub.isSubscribed) pub.setSubscribed(true);
+      if (opts.audioLink) {
+        if (!session.isJoined() || !room.getJoinedMembers().some((m) => m.userId === owner))
+          return void window.finish();
+        linkPeer = p.identity;
+        const mics = [...p.audioTrackPublications.values()].filter(
+          (pub) => pub.source === Track.Source.Microphone,
+        );
+        if (mics.length > 1 || mics.some((pub) => !pub.isEncrypted))
+          return void window.finish();
+        const mic = mics[0];
+        if (mic && !mic.isSubscribed) mic.setSubscribed(true);
+        link?.setSource(mic?.isMuted ? null : mic?.track?.mediaStreamTrack);
+      } else {
+        for (const pub of p.audioTrackPublications.values())
+          if (pub.isEncrypted && !pub.isSubscribed) pub.setSubscribed(true);
+      }
       publish().catch(() => {
         report("publish failed");
         window.finished = true;
       });
-    }, 1000);
+    }, opts.audioLink ? 250 : 1000);
     return true;
   } catch (e) {
     if (done) return false;

@@ -1,4 +1,5 @@
 import { isIPv4 } from "node:net";
+import { installLink } from "./link-host.mjs";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import fs from "node:fs";
@@ -53,6 +54,8 @@ if (
     ))
 )
   throw Error("localRoute must be a private IPv4 address");
+let stopLink;
+config.audioLink = !!process.env.RTC_LINK;
 config.ring = process.env.RTC_RING === "once";
 config.delayRing = config.ring && process.env.RTC_DELAY_RING === "yes";
 const result = await build({
@@ -125,6 +128,7 @@ try {
     if (typeof s === "string" && /^[a-z0-9 ._-]{1,90}$/i.test(s))
       console.log(new Date().toISOString().slice(11, 19), s);
   });
+  if (config.audioLink) stopLink = await installLink(page,process.env.RTC_LINK);
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.waitForFunction(() => typeof window.run === "function", null, {
     timeout: 5000,
@@ -154,6 +158,10 @@ try {
       delay(5500, undefined, { ref: false }),
     ]);
   } catch {}
+  if (stopLink) {
+    const counts = await stopLink().catch(() => undefined);
+    console.log("audio counts",counts ? JSON.stringify(counts) : "unavailable");
+  }
   await browser?.close();
   server.close();
 }
