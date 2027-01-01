@@ -54,6 +54,8 @@ type pendingCall struct {
 	portalAnswered  bool
 	portalSentAt    int64
 	declineRequest  chan struct{}
+	audio           func(context.Context) error
+	audioOffered    time.Time
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -151,6 +153,13 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 			}
 			p.declineRequest = make(chan struct{}, 1)
 		}
+		if AppConfig.MAX.AudioProbe {
+			p.audio = prepareAudioProbe(p, c.audioVCP)
+			if p.audio == nil {
+				return nil
+			}
+			p.audioOffered = time.Now()
+		}
 		u.ringProbeUsed = true
 	} else {
 		p.decline = p.client.PrepareCallDecline(p.viewer, p.conversation)
@@ -160,6 +169,9 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 	}
 	u.clearPendingCallLocked()
 	deadline := time.Now().Add(callReplyWindow)
+	if p.audio != nil {
+		deadline = deadline.Add(20 * time.Second)
+	}
 	if ring && AppConfig.MAX.CallProbeUntil.Before(deadline) {
 		deadline = AppConfig.MAX.CallProbeUntil
 	}
@@ -196,7 +208,11 @@ func (u *User) bindCall(p *pendingCall, notice id.EventID) {
 				u.clearPendingCallLocked()
 				return
 			}
-			callProbeLog.Print("ring=start")
+			if p.audio != nil {
+				callProbeLog.Print("audio=ready")
+			} else {
+				callProbeLog.Print("ring=start")
+			}
 		}
 		p.notice = notice
 	}

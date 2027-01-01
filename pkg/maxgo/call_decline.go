@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,20 @@ func (c *Client) PrepareCallDecline(viewer int64, conversation string) func(cont
 }
 
 func (c *Client) prepareCallDecline(viewer int64, conversation string, transport http.RoundTripper) func(context.Context) error {
+	return c.prepareCallAction(viewer, conversation, transport, nil)
+}
+
+// PrepareAudioProbe binds a single explicit operator test to this login.
+// Only the calls UID reaches the worker, never the login or session key.
+// Return true only if this worker accepted the call and needs to hang up.
+func (c *Client) PrepareAudioProbe(viewer int64, conversation string, run func(context.Context, string) bool) func(context.Context) error {
+	if run == nil {
+		return nil
+	}
+	return c.prepareCallAction(viewer, conversation, http.DefaultTransport, run)
+}
+
+func (c *Client) prepareCallAction(viewer int64, conversation string, transport http.RoundTripper, run func(context.Context, string) bool) func(context.Context) error {
 	c.mu.Lock()
 	conn, closed, current := c.conn, c.connClosed, c.viewerID
 	c.mu.Unlock()
@@ -40,7 +55,11 @@ func (c *Client) prepareCallDecline(viewer int64, conversation string, transport
 		if ctx.Err() != nil || c.GetViewerID() != viewer {
 			return errCallUnavailable
 		}
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+		timeout := 7 * time.Second
+		if run != nil {
+			timeout = 20 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		go func() {
 			select {
@@ -83,8 +102,25 @@ func (c *Client) prepareCallDecline(viewer int64, conversation string, transport
 		if !same {
 			return errCallUnavailable
 		}
+		reason := "REJECTED"
+		if run != nil {
+			uid, _ := login["uid"].(string)
+			if n, err := strconv.ParseInt(uid, 10, 64); err != nil || n <= 0 {
+				return errCallUnavailable
+			}
+			if ext, ok := login["external_user_id"].(string); ok && ext != "" && ext != strconv.FormatInt(viewer, 10) {
+				return errCallUnavailable
+			}
+			if !run(ctx, uid) {
+				return errCallUnconfirmed
+			}
+			if ctx.Err() != nil || c.GetViewerID() != viewer {
+				return errCallUnavailable
+			}
+			reason = "HUNGUP"
+		}
 		result, err := callForm(ctx, client, "vchat.hangupConversation", url.Values{
-			"conversationId": {conversation}, "session_key": {key}, "reason": {"REJECTED"},
+			"conversationId": {conversation}, "session_key": {key}, "reason": {reason},
 		})
 		if err != nil || len(result) != 0 {
 			return errCallUnconfirmed

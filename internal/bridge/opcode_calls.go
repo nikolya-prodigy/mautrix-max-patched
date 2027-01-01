@@ -18,6 +18,7 @@ type callNotice struct {
 	key           string
 	video, missed bool
 	conversation  string
+	audioVCP      string
 }
 
 type callNoticeKey struct {
@@ -114,6 +115,9 @@ func parseIncomingCall(pkt *maxgo.Packet) (callNotice, bool) {
 		parseMaxInt64(data["callerId"]) == c.caller && maxgo.IsCallConversationID(conversation) &&
 		(data["type"] == "AUDIO" || data["type"] == "VIDEO") {
 		c.conversation = conversation
+		if AppConfig.MAX.AudioProbe && !c.video {
+			c.audioVCP, _ = data["vcp"].(string)
+		}
 		c.key = strings.ToLower(conversation)
 	}
 	return c, c.caller > 0 || c.chat != 0
@@ -217,7 +221,9 @@ func (u *User) notifyCall(ctx context.Context, c callNotice) {
 		sendE2EEEvent(ctx, room, content)
 		return
 	}
-	if offer != nil && !offer.ringProbe {
+	if offer != nil && offer.audio != nil {
+		content.Body += "\nДля теста ответьте на это сообщение командой !Тестзвука в течение 30 секунд. Мост примет вызов и отправит тестовые сигналы в MAX. Через 15 секунд тест завершится."
+	} else if offer != nil && !offer.ringProbe {
 		content.Body += "\nЧтобы сбросить звонок, выберите «Ответить» на этом сообщении и в течение 30 секунд отправьте команду\n!Отклонить"
 	}
 	resp, err := sendRequiredEvent(ctx, room, event.EventMessage, content, 0)

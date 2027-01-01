@@ -567,7 +567,7 @@ func processSingleMatrixEvent(ctx context.Context, evt *event.Event) {
 		body = strings.TrimPrefix(body, "* ")
 	}
 
-	if handleCallDecline(ctx, user, evt, body) {
+	if handleAudioProbe(ctx, user, evt, body) || handleCallDecline(ctx, user, evt, body) {
 		return
 	}
 

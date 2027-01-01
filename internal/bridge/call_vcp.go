@@ -19,29 +19,8 @@ type vcpShape struct {
 var errVCP = errors.New("unknown or malformed call configuration")
 
 func inspectVCP(value string) (vcpShape, error) {
-	const limit = 64 << 10
-	size, encoded, ok := strings.Cut(value, ":")
-	if !ok || len(size) > 5 || len(encoded) > base64.StdEncoding.EncodedLen(lz4.CompressBlockBound(limit)) ||
-		strings.ContainsAny(encoded, "\r\n") {
-		return vcpShape{}, errVCP
-	}
-	n, err := strconv.ParseUint(size, 10, 32)
-	if err != nil || n < 2 || n > limit {
-		return vcpShape{}, errVCP
-	}
-	compressed, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil {
-		return vcpShape{}, errVCP
-	}
-	defer clear(compressed)
-	raw := make([]byte, n)
-	defer clear(raw)
-	got, err := lz4.UncompressBlock(compressed, raw)
-	if err != nil || got != len(raw) {
-		return vcpShape{}, errVCP
-	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if decodeVCP(value, &fields) != nil || fields == nil {
 		return vcpShape{}, errVCP
 	}
 	has := func(key string) bool {
@@ -50,4 +29,32 @@ func inspectVCP(value string) (vcpShape, error) {
 	}
 	return vcpShape{signaling: has("wse"), token: has("tkn"), stun: has("stne") || has("stn"),
 		turn: has("trne") || has("tr")}, nil
+}
+
+func decodeVCP(value string, dst any) error {
+	const limit = 64 << 10
+	size, encoded, ok := strings.Cut(value, ":")
+	if !ok || len(size) > 5 || len(encoded) > base64.StdEncoding.EncodedLen(lz4.CompressBlockBound(limit)) ||
+		strings.ContainsAny(encoded, "\r\n") {
+		return errVCP
+	}
+	n, err := strconv.ParseUint(size, 10, 32)
+	if err != nil || n < 2 || n > limit {
+		return errVCP
+	}
+	compressed, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return errVCP
+	}
+	defer clear(compressed)
+	raw := make([]byte, n)
+	defer clear(raw)
+	got, err := lz4.UncompressBlock(compressed, raw)
+	if err != nil || got != len(raw) {
+		return errVCP
+	}
+	if json.Unmarshal(raw, dst) != nil {
+		return errVCP
+	}
+	return nil
 }

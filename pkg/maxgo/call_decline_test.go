@@ -102,6 +102,38 @@ func TestDeclineCallProtocol(t *testing.T) {
 			}
 		})
 	}
+	t.Run("operator audio test", func(t *testing.T) {
+		for _, accepted := range []bool{false, true} {
+			posts, started := 0, 0
+			action := c.prepareCallAction(1, testConversation, callTransport(func(req *http.Request) (*http.Response, error) {
+				posts++
+				if req.ParseForm() != nil {
+					t.Fatal("form")
+				}
+				body := `{"session_key":"fake","uid":"42","external_user_id":"1"}`
+				if posts > 1 {
+					if req.Form.Get("method") != "vchat.hangupConversation" || req.Form.Get("reason") != "HUNGUP" || req.Form.Get("conversationId") != testConversation {
+						t.Fatal("wrong hangup")
+					}
+					body = "{}"
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}), func(ctx context.Context, uid string) bool {
+				started++
+				if uid != "42" {
+					t.Fatal("uid")
+				}
+				return accepted
+			})
+			if started != 0 || posts != 0 || action == nil {
+				t.Fatal("not passive")
+			}
+			err := action(ctx)
+			if started != 1 || (err == nil) != accepted || (accepted && posts != 2) || (!accepted && posts != 1) {
+				t.Fatal("incorrect action")
+			}
+		}
+	})
 	t.Run("answered during login", func(t *testing.T) {
 		active, stop := context.WithCancel(ctx)
 		defer stop()
