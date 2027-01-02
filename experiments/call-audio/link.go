@@ -19,7 +19,7 @@ import (
 )
 
 // Two independent WebRTC sessions. The browser handles MatrixRTC keys.
-// Only a loopback test caller can attach to the other side in this build.
+// Browser ICE always stays on loopback, including in the SSH experiment.
 type linkLeg struct {
 	pc        *webrtc.PeerConnection
 	out       *webrtc.TrackLocalStaticRTP
@@ -192,38 +192,8 @@ func RunLocalLink(parent context.Context, input io.Reader, output io.Writer) err
 			return errLink
 		}
 	}
-	offer, err := web.describe(ctx, true)
-	if err != nil || enc.Encode(offer) != nil {
-		return errLink
-	}
-	answer := make(chan webrtc.SessionDescription, 1)
-	go func() {
-		dec := json.NewDecoder(io.LimitReader(input, 128<<10))
-		var d webrtc.SessionDescription
-		if dec.Decode(&d) == nil {
-			answer <- d
-			var stop bool
-			_ = dec.Decode(&stop)
-		}
-		cancel()
-	}()
-	select {
-	case <-ctx.Done():
-		return errLink
-	case d := <-answer:
-		if d.Type != webrtc.SDPTypeAnswer || strings.Contains(d.SDP, "a=candidate:") || web.pc.SetRemoteDescription(d) != nil {
-			return errLink
-		}
-	}
-	for _, leg := range []*linkLeg{web, remote, sim} {
-		select {
-		case <-ctx.Done():
-			return errLink
-		case <-leg.connected:
-		}
-	}
-	if enc.Encode(map[string]bool{"ready": true}) != nil {
-		return errLink
+	if err := connectBrowser(ctx, cancel, input, enc, web, remote, sim); err != nil {
+		return err
 	}
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -247,4 +217,69 @@ func RunLocalLink(parent context.Context, input io.Reader, output io.Writer) err
 			stats.sent.Add(1)
 		}
 	}
+}
+
+func connectBrowser(ctx context.Context, cancel context.CancelFunc, input io.Reader, enc *json.Encoder, legs ...*linkLeg) error {
+	web := legs[0]
+	offer, err := web.describe(ctx, true)
+	if err != nil || enc.Encode(offer) != nil {
+		return errLink
+	}
+	answer := make(chan webrtc.SessionDescription, 1)
+	go func() {
+		dec := json.NewDecoder(io.LimitReader(input, 128<<10))
+		var d webrtc.SessionDescription
+		if dec.Decode(&d) == nil {
+			answer <- d
+			var stop bool
+			_ = dec.Decode(&stop)
+		}
+		cancel()
+	}()
+	select {
+	case <-ctx.Done():
+		return errLink
+	case d := <-answer:
+		if d.Type != webrtc.SDPTypeAnswer || strings.Contains(d.SDP, "a=candidate:") || web.pc.SetRemoteDescription(d) != nil {
+			return errLink
+		}
+	}
+	for _, leg := range legs {
+		select {
+		case <-ctx.Done():
+			return errLink
+		case <-leg.connected:
+		}
+	}
+	if enc.Encode(map[string]bool{"ready": true}) != nil {
+		return errLink
+	}
+
+	return nil
+}
+
+func RunLiveLink(parent context.Context, input io.Reader, output io.Writer, c net.Conn) error {
+	ctx, cancel := context.WithTimeout(parent, 40*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	live := &livePipe{Conn: c}
+	web, err := localLeg(ctx, true)
+	if err != nil {
+		return errLink
+	}
+	defer web.pc.Close()
+	live.bind(web.pc, cancel)
+	enc := json.NewEncoder(output)
+	if err = connectBrowser(ctx, cancel, input, enc, web); err != nil {
+		return err
+	}
+	// Wait for the operator to join the pipes after encrypted publication.
+	if !live.handshake(false) {
+		return errLink
+	}
+	live.active.Store(true)
+	live.relay(ctx, cancel, web.out)
+	<-ctx.Done()
+	return enc.Encode(map[string]int32{"sent": live.sent.Load(), "received": live.received.Load()})
 }

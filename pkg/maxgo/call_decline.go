@@ -57,7 +57,7 @@ func (c *Client) prepareCallAction(viewer int64, conversation string, transport 
 		}
 		timeout := 7 * time.Second
 		if run != nil {
-			timeout = 20 * time.Second
+			timeout = 38 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()

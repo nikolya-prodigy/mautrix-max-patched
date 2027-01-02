@@ -172,17 +172,34 @@ func (b *peerBinding) match(e probeEvent) bool {
 }
 
 func RunProbe(parent context.Context, in ProbeInput) (result ProbeResult) {
-	ctx, cancel := context.WithTimeout(parent, 14*time.Second)
+	return runProbe(parent, in, nil)
+}
+
+func RunLive(parent context.Context, in ProbeInput, c net.Conn) ProbeResult {
+	if c == nil {
+		return ProbeResult{Stage: "setup"}
+	}
+	return runProbe(parent, in, &livePipe{Conn: c})
+}
+func runProbe(parent context.Context, in ProbeInput, live *livePipe) (result ProbeResult) {
+	limit := 14 * time.Second
+	if live != nil {
+		limit = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	result.Stage = "endpoint"
 	endpoint, err := in.signalURL()
 	if err != nil {
 		return
 	}
-	result.Stage = "tone"
-	frames, err := probeTone(ctx)
-	if err != nil {
-		return
+	var frames [][]byte
+	if live == nil {
+		result.Stage = "tone"
+		frames, err = probeTone(ctx)
+		if err != nil {
+			return
+		}
 	}
 	result.Stage = "dial"
 	dial := websocket.Dialer{HandshakeTimeout: 4 * time.Second}
@@ -223,10 +240,10 @@ func RunProbe(parent context.Context, in ProbeInput) (result ProbeResult) {
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	se.SetRemoteIPFilter(publicIPv4)
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
-	return runPeer(ctx, ws, peer, cfg, se, frames)
+	return runPeer(ctx, ws, peer, cfg, se, frames, live)
 }
 
-func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Configuration, se webrtc.SettingEngine, frames [][]byte) (r ProbeResult) {
+func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Configuration, se webrtc.SettingEngine, frames [][]byte, live *livePipe) (r ProbeResult) {
 	r.Stage = "setup"
 	codec := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}
 	var engine webrtc.MediaEngine
@@ -238,11 +255,22 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		return
 	}
 	defer pc.Close()
-	track, err := webrtc.NewTrackLocalStaticSample(codec, "probe", "tone")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var track *webrtc.TrackLocalStaticSample
+	var audio *webrtc.TrackLocalStaticRTP
+	var outbound webrtc.TrackLocal
+	if live != nil {
+		audio, err = webrtc.NewTrackLocalStaticRTP(codec, "probe", "voice")
+		outbound = audio
+	} else {
+		track, err = webrtc.NewTrackLocalStaticSample(codec, "probe", "tone")
+		outbound = track
+	}
 	if err != nil {
 		return
 	}
-	sender, err := pc.AddTrack(track)
+	sender, err := pc.AddTrack(outbound)
 	if err != nil {
 		return
 	}
@@ -254,19 +282,24 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 			}
 		}
 	}()
-	var received atomic.Int32
-	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		if t.Kind() != webrtc.RTPCodecTypeAudio || !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeOpus) {
-			return
-		}
-		for {
-			if _, _, err := t.ReadRTP(); err != nil {
+	if live != nil {
+		live.bind(pc, cancel)
+		defer func() { r.Received = int(live.received.Load()); r.Sent = int(live.sent.Load()) }()
+	} else {
+		var received atomic.Int32
+		pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+			if t.Kind() != webrtc.RTPCodecTypeAudio || !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeOpus) {
 				return
 			}
-			received.Add(1)
-		}
-	})
-	defer func() { r.Received = int(received.Load()) }()
+			for {
+				if _, _, err := t.ReadRTP(); err != nil {
+					return
+				}
+				received.Add(1)
+			}
+		})
+		defer func() { r.Received = int(received.Load()) }()
+	}
 	local := make(chan webrtc.ICECandidateInit, 32)
 	connected := make(chan struct{}, 1)
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
@@ -284,6 +317,9 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		}
 	})
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		if live != nil && (s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateDisconnected) {
+			cancel()
+		}
 		if s == webrtc.PeerConnectionStateConnected {
 			select {
 			case connected <- struct{}{}:
@@ -291,6 +327,12 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 			}
 		}
 	})
+	if live != nil {
+		if ctx.Err() != nil || !live.handshake(true) {
+			return
+		}
+		live.relay(ctx, cancel, audio)
+	}
 	r.Stage = "accept"
 	if ctx.Err() != nil || ws.WriteJSON(map[string]any{"command": "accept-call", "sequence": 1, "mediaSettings": map[string]bool{"isAudioEnabled": true, "isVideoEnabled": false, "isScreenSharingEnabled": false, "isFastScreenSharingEnabled": false, "isAudioSharingEnabled": false, "isAnimojiEnabled": false}}) != nil {
 		return
@@ -304,8 +346,7 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		}
 		return ws.WriteMessage(websocket.TextMessage, b)
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+
 	incoming := make(chan []byte, 8)
 	go func() {
 		defer close(incoming)
@@ -337,6 +378,12 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		case <-ctx.Done():
 			return
 		case <-connected:
+			if live != nil {
+				live.active.Store(true)
+				r.Connected = true
+				r.Stage = "audio"
+				continue
+			}
 			if ticker == nil {
 				ticker = time.NewTicker(20 * time.Millisecond)
 				ticks = ticker.C

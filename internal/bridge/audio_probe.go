@@ -64,9 +64,20 @@ func prepareAudioProbe(p *pendingCall, vcp string) func(context.Context) error {
 			return false
 		}
 		defer clear(input)
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		limit := 15 * time.Second
+		if p.live {
+			if p.media == nil {
+				return false
+			}
+			limit = 32 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, audioProbePath)
+		if p.live {
+			cmd.Args = append(cmd.Args, "live")
+			cmd.ExtraFiles = []*os.File{p.media}
+		}
 		cmd.Env = []string{"LANG=C", "PATH=/usr/bin:/bin"}
 		cmd.Stdin = bytes.NewReader(input)
 		cmd.WaitDelay = time.Second
@@ -137,7 +148,7 @@ func (u *User) claimAudioProbe(evt *event.Event) (*pendingCall, string) {
 	defer u.mu.Unlock()
 	p := u.pendingCall
 	now := time.Now()
-	if p == nil || p.audio == nil || !p.ringProbe || p.ctx.Err() != nil ||
+	if p == nil || p.live || p.audio == nil || !p.ringProbe || p.ctx.Err() != nil ||
 		p.room != evt.RoomID || p.notice == "" || !u.callRoomMatchesLocked(p) ||
 		u.PortalRooms[p.viewer^p.peer] != p.room || u.PortalChatTypes[p.viewer^p.peer] != "DIALOG" {
 		return nil, audioInactive

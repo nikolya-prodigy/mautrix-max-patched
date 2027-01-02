@@ -33,6 +33,7 @@ type AppserviceConfig struct {
 }
 
 type MaxConfig struct {
+	LiveAudioProbe             bool      `yaml:"live_audio_probe,omitempty"`
 	AudioProbe                 bool      `yaml:"audio_probe,omitempty"`
 	PortalRingDecline          bool      `yaml:"portal_ring_decline,omitempty"`
 	PortalRingService          string    `yaml:"portal_ring_service,omitempty"`
@@ -130,6 +131,9 @@ func (c *Config) ValidateWithOverrides(homeserverURL, appserviceURL string) erro
 		return fmt.Errorf("config is nil")
 	}
 
+	if c.MAX.LiveAudioProbe && !c.MAX.AudioProbe {
+		return fmt.Errorf("live_audio_probe requires audio_probe")
+	}
 	if c.MAX.AudioProbe && (c.MAX.PortalRingService != "" || c.MAX.RingProbeRoom == "" || c.MAX.ExperimentalCallDeclineFor != "" || c.MAX.CallProbeUntil.After(time.Now().Add(20*time.Minute))) {
 		return fmt.Errorf("max.audio_probe requires an isolated, timed room probe (at most 20 minutes) without MatrixRTC or decline")
 	}
@@ -280,6 +284,7 @@ func LoadConfig(path string) error {
 	cfg.Bridge.MaxVideoDuration = 10 * time.Minute
 	cfg.Sync.OutboxTTLSeconds = 0
 	cfg.Sync.CatchupLimit = 0
+	cfg.MAX.LiveAudioProbe = false
 	cfg.MAX.AudioProbe = false
 	cfg.MAX.PortalRingDecline = false
 	cfg.MAX.PortalRingService = ""

@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,8 @@ type pendingCall struct {
 	audio           func(context.Context) error
 	audioOffered    time.Time
 	audioCode       string
+	live            bool
+	media           *os.File // accessed only by the live probe goroutine
 }
 
 func (u *User) callDeclineEnabled() bool {
@@ -159,9 +162,12 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 			if p.audio == nil {
 				return nil
 			}
-			p.audioCode = newAudioCode()
-			if p.audioCode == "" {
-				return nil
+			p.live = AppConfig.MAX.LiveAudioProbe
+			if !p.live {
+				p.audioCode = newAudioCode()
+				if p.audioCode == "" {
+					return nil
+				}
 			}
 			p.audioOffered = time.Now()
 		}
@@ -174,7 +180,9 @@ func (u *User) offerCallDecline(c callNotice, room id.RoomID) *pendingCall {
 	}
 	u.clearPendingCallLocked()
 	deadline := time.Now().Add(callReplyWindow)
-	if p.audio != nil {
+	if p.live {
+		deadline = deadline.Add(39 * time.Second)
+	} else if p.audio != nil {
 		deadline = deadline.Add(20 * time.Second)
 	}
 	if ring && AppConfig.MAX.CallProbeUntil.Before(deadline) {
@@ -220,6 +228,9 @@ func (u *User) bindCall(p *pendingCall, notice id.EventID) {
 			}
 		}
 		p.notice = notice
+		if p.live {
+			go u.runLive(p)
+		}
 	}
 }
 

@@ -221,7 +221,9 @@ func (u *User) notifyCall(ctx context.Context, c callNotice) {
 		sendE2EEEvent(ctx, room, content)
 		return
 	}
-	if offer != nil && offer.audio != nil {
+	if offer != nil && offer.live {
+		content.Body = "Входящий аудиозвонок в MAX. Для разговора ответьте на звонок в личном чате MAX Call Test. После ответа мост передаст звук в обе стороны до 30 секунд."
+	} else if offer != nil && offer.audio != nil {
 		content.Body = "Входящий аудиозвонок в MAX. Тест звука.\nЧтобы мост принял звонок и отправил короткие сигналы в MAX, отправьте эту строку в чат в течение 30 секунд. Цитата не нужна.\n\n!Тестзвука " + offer.audioCode + "\n\nТест займёт до 15 секунд. Голоса в Matrix не будет."
 	} else if offer != nil && !offer.ringProbe {
 		content.Body += "\nЧтобы сбросить звонок, выберите «Ответить» на этом сообщении и в течение 30 секунд отправьте команду\n!Отклонить"

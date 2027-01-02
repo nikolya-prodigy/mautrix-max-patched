@@ -3,6 +3,7 @@ package callaudio
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,10 @@ func TestProbeGuards(t *testing.T) {
 // A real WebRTC offer, answer, media and ICE over a synthetic local MAX
 // signaling socket. The offer is intentionally sent before registered-peer.
 func TestIncomingProbe(t *testing.T) {
+	t.Run("tones", func(t *testing.T) { checkIncoming(t, false) })
+	t.Run("live", func(t *testing.T) { checkIncoming(t, true) })
+}
+func checkIncoming(t *testing.T, voice bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	frames, err := probeTone(ctx)
@@ -116,7 +121,21 @@ func TestIncomingProbe(t *testing.T) {
 	se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	result := make(chan ProbeResult, 1)
-	go func() { result <- runPeer(ctx, ws, 12, webrtc.Configuration{}, se, frames) }()
+	var live, controller *livePipe
+	if voice {
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		live = &livePipe{Conn: a}
+		controller = &livePipe{Conn: b}
+	}
+	go func() { result <- runPeer(ctx, ws, 12, webrtc.Configuration{}, se, frames, live) }()
+	if voice {
+		if !controller.handshake(false) {
+			t.Fatal("handshake")
+		}
+		go io.Copy(io.Discard, controller)
+	}
 	var start signalMessage
 	check(t, other.ReadJSON(&start))
 	if start.Command != "accept-call" {
@@ -145,9 +164,17 @@ func TestIncomingProbe(t *testing.T) {
 	}
 	for i := 0; i < 20; i++ {
 		check(t, caller.out.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(i + 1), Timestamp: uint32(i * 960)}, Payload: frames[i]}))
+		if voice {
+			controller.active.Store(true)
+			check(t, controller.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(i + 1), Timestamp: uint32(i * 960)}, Payload: frames[49-i]}))
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	cancel()
+	if voice {
+		controller.Close()
+	} else {
+		cancel()
+	}
 	res := <-result
 	if !res.Accepted || !res.Connected || !res.Offer || res.Sent < 5 || res.Received < 5 || heard.Load() < 5 {
 		t.Fatalf("probe %+v received=%d", res, heard.Load())

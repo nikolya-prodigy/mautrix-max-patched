@@ -93,3 +93,54 @@ func checkExplicitAudio(t *testing.T, useCode bool) {
 		t.Fatal("must allow only once")
 	}
 }
+
+func TestLiveAnswerScope(t *testing.T) {
+	u, evt := setupDeclineTest(t)
+	AppConfig.MAX.ExperimentalCallDeclineFor = ""
+	AppConfig.MAX.CallProbeFor = string(u.MXID)
+	AppConfig.MAX.CallProbeUntil = time.Now().Add(2 * time.Minute)
+	AppConfig.MAX.RingProbeRoom = string(testRing.room)
+	cid := u.MaxViewerID ^ 7101
+	u.PortalRooms[cid] = testRing.room
+	u.PortalChatTypes[cid] = "DIALOG"
+	p := u.offerCallDecline(callNotice{caller: 7101, conversation: dmConversation}, testRing.room)
+	if p == nil {
+		t.Fatal("missing call")
+	}
+	defer u.finishCall(p)
+	AppConfig.MAX.AudioProbe = true
+	AppConfig.MAX.LiveAudioProbe = true
+	p.audio = func(context.Context) error { t.Fatal("unexpected answer"); return nil }
+	p.live = true
+	p.audioOffered = time.Now()
+	if u.liveReady(p, true) {
+		t.Fatal("no bound notification")
+	}
+	p.notice = "$ring"
+	p.audioOffered = time.Now().Add(-callReplyWindow)
+	if u.liveReady(p, true) {
+		t.Fatal("expired answer")
+	}
+	p.audioOffered = time.Now()
+	evt.RoomID = testRing.room
+	evt.ID = "$reply"
+	evt.Timestamp = time.Now().UnixMilli()
+	evt.Mautrix.TrustState = id.TrustStateVerified
+	evt.Mautrix.TrustSource = &id.Device{UserID: u.MXID, DeviceID: "phone"}
+	evt.Content.AsMessage().Body = "!Тестзвука"
+	if got, _ := u.claimAudioProbe(evt); got != nil {
+		t.Fatal("manual command in live mode")
+	}
+	u.PortalIgnored[cid] = true
+	if u.liveReady(p, true) {
+		t.Fatal("disabled portal")
+	}
+	delete(u.PortalIgnored, cid)
+	if !u.liveReady(p, false) || p.claimed || !u.liveReady(p, true) || u.liveReady(p, true) {
+		t.Fatal("expected exactly one answer")
+	}
+	u.finishCall(p)
+	if u.currentAudioProbe(p) {
+		t.Fatal("ended call")
+	}
+}

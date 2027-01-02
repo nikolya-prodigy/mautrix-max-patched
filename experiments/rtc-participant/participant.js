@@ -49,6 +49,7 @@ window.run = async (opts) => {
     clearInterval(monitor);
     clearInterval(ring);
     abort.abort();
+    if (opts.live) void window.stopLive();
     closing = (async () => {
       const tasks = [];
       if (session?.isJoined()) {
@@ -273,6 +274,19 @@ window.run = async (opts) => {
         );
         checkpoint();
         if (!pub.isEncrypted) return void window.finish();
+        if (opts.live) {
+          const { allowed, peer } = selectPeer(
+            session.memberships, [...lk.remoteParticipants.values()],
+            { owner, userId, deviceId },
+          );
+          if (!notificationId || !ready || !check() || !session.isJoined() ||
+              room.getJoinRule() !== "invite" || !lk.isE2EEEnabled ||
+              !allowed || !peer || peer.identity !== linkPeer ||
+              !room.getJoinedMembers().some((m) => m.userId === owner) ||
+              ownerDeclined(room, owner, notificationId))
+            return void window.finish();
+          await window.linkLive();
+        }
         await report("audio link encrypted");
         return;
       }

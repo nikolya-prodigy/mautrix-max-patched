@@ -1,3 +1,5 @@
+import { attach } from "./tunnel.mjs";
+import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { build } from "esbuild";
 import assert from "node:assert/strict";
@@ -18,11 +20,16 @@ const browser = await chromium.launch({
     "--disable-background-networking",
   ],
 });
-let stop, counts, outcome;
+let stop, counts, outcome, tunnel;
+const echo = process.argv[2] === "--echo";
 const timeout = setTimeout(() => browser.close(), 18000);
 try {
   const page = await browser.newPage();
-  stop = await installLink(page, process.env.RTC_LINK);
+  if (echo) {
+    tunnel = attach(resolve("fixtures/echo.mjs"), () => {});
+    await tunnel.ready;
+  }
+  stop = await installLink(page, process.env.RTC_LINK, tunnel);
   await page.addScriptTag({ content: outputFiles[0].text });
   outcome = await page.evaluate(async () => {
     const ac = new AudioContext({ sampleRate: 48000 });
@@ -31,6 +38,7 @@ try {
     const link = await AudioLink.openAudioLink(ac, controller.signal, () =>
       controller.abort(),
     );
+    if (window.linkLive) await window.linkLive();
     const osc = ac.createOscillator(),
       gain = ac.createGain(),
       local = ac.createMediaStreamDestination();
@@ -68,9 +76,15 @@ try {
   try {
     counts = await stop?.();
   } finally {
+    tunnel?.close();
     await browser.close();
   }
 }
 console.log(outcome, counts);
-assert.ok(!outcome.failed && outcome.voice >= 2 && outcome.echo === 0);
-assert.ok(counts?.reference > 60 && counts.loop === 0 && counts.active < 250);
+if (echo) {
+  assert.ok(!outcome.failed && outcome.echo >= 2 && outcome.voice === 0);
+  assert.ok(counts?.sent > 60 && counts.received > 60);
+} else {
+  assert.ok(!outcome.failed && outcome.voice >= 2 && outcome.echo === 0);
+  assert.ok(counts?.reference > 60 && counts.loop === 0 && counts.active < 250);
+}

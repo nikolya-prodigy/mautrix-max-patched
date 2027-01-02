@@ -1,4 +1,4 @@
-// Package callaudio is a loopback experiment, independent of the bridge binary.
+// Package callaudio is a scoped audio experiment, independent of the bridge binary.
 package callaudio
 
 import (
@@ -13,7 +13,7 @@ import (
 // source connection's RTP extensions and CSRCs. Pion assigns a new SSRC and
 // payload type for the destination and protects the new transport separately.
 // Input must already be readable Opus (no MatrixRTC frame encryption here).
-func relayOpus(src *webrtc.TrackRemote, dst *webrtc.TrackLocalStaticRTP) error {
+func relayOpus(src *webrtc.TrackRemote, dst interface{ WriteRTP(*rtp.Packet) error }) error {
 	codec := src.Codec()
 	if !strings.EqualFold(codec.MimeType, webrtc.MimeTypeOpus) || codec.ClockRate != 48000 || codec.Channels != 2 {
 		return fmt.Errorf("expected opus/48000/2")

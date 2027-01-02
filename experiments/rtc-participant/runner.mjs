@@ -1,3 +1,4 @@
+import { attach } from "./tunnel.mjs";
 import { isIPv4 } from "node:net";
 import { installLink } from "./link-host.mjs";
 import { build } from "esbuild";
@@ -54,10 +55,13 @@ if (
     ))
 )
   throw Error("localRoute must be a private IPv4 address");
-let stopLink;
+let stopLink, tunnel;
 config.audioLink = !!process.env.RTC_LINK;
 config.ring = process.env.RTC_RING === "once";
 config.delayRing = config.ring && process.env.RTC_DELAY_RING === "yes";
+config.live = !!process.env.RTC_TUNNEL;
+if (config.live && !(config.audioLink && config.delayRing))
+  throw Error("Live audio requires a single delayed ring and a local link");
 const result = await build({
   entryPoints: ["participant.js"],
   bundle: true,
@@ -128,11 +132,22 @@ try {
     if (typeof s === "string" && /^[a-z0-9 ._-]{1,90}$/i.test(s))
       console.log(new Date().toISOString().slice(11, 19), s);
   });
-  if (config.audioLink) stopLink = await installLink(page,process.env.RTC_LINK);
+
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.waitForFunction(() => typeof window.run === "function", null, {
     timeout: 5000,
   });
+  if (config.live) {
+    tunnel = attach(process.env.RTC_TUNNEL, requestStop);
+    page.once("close", tunnel.close);
+    page.once("crash", tunnel.close);
+    await page.exposeFunction("stopLive", tunnel.close);
+  }
+  if (config.audioLink) stopLink = await installLink(page, process.env.RTC_LINK, tunnel);
+  if (tunnel) {
+    console.log("waiting for MAX");
+    await Promise.race([tunnel.ready, stopped]);
+  }
   const ok = !stop.signal.aborted && await Promise.race([
     page.evaluate((opts) => window.run(opts), config),
     stopped,
@@ -148,6 +163,7 @@ try {
       if (e.name !== "AbortError") throw e;
     });
 } finally {
+  tunnel?.close();
   try {
     // Bound shutdown if a transport hangs. The SDK's leave timeout is 3.5 s.
     await Promise.race([

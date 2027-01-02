@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { isAbsolute } from "node:path";
 
 // No listening socket for signaling. Keep SDP and raw child output private.
-export async function installLink(page, path) {
+export async function installLink(page, path, tunnel) {
   if (!isAbsolute(path)) throw Error("Expected an absolute local link path");
   let child,
     lines,
@@ -24,11 +24,15 @@ export async function installLink(page, path) {
   };
   await page.exposeFunction("linkOffer", async () => {
     if (child) return fail();
-    child = spawn(path, [], {
-      stdio: ["pipe", "pipe", "ignore"],
+    child = spawn(path, tunnel ? ["live"] : [], {
+      stdio: ["pipe", "pipe", "ignore", tunnel ? "pipe" : "ignore"],
       env: { PATH: "/usr/bin:/bin", LANG: "C" },
     });
-    child.on("error", () => {});
+    if (tunnel) {
+      child.once("exit", tunnel.close);
+      child.stdio[3]?.on("error", tunnel.close);
+    }
+    child.on("error", () => tunnel?.close());
     child.stdin.on("error", () => {});
     lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     const offer = await read();
@@ -51,6 +55,12 @@ export async function installLink(page, path) {
     result = read().catch(() => null);
     return true;
   });
+  if (tunnel) {
+    await page.exposeFunction("linkLive", () => {
+      if (!result) return fail();
+      tunnel.answer(child.stdio[3]);
+    });
+  }
   return async () => {
     if (!child) return;
     if (child.exitCode === null && child.signalCode === null) {
@@ -63,7 +73,7 @@ export async function installLink(page, path) {
     const data = await result;
     if (!data) return;
     const counts = {};
-    for (const k of ["sent", "received", "active", "loop", "reference"]) {
+    for (const k of tunnel ? ["sent", "received"] : ["sent", "received", "active", "loop", "reference"]) {
       if (!Number.isSafeInteger(data[k]) || data[k] < 0) return fail();
       counts[k] = data[k];
     }
