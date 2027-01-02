@@ -1,6 +1,6 @@
 import { openAudioLink } from "./audio-link.js";
 import { delayRing } from "./ring.js";
-import { ownerDeclined, selectPeer } from "./scope.js";
+import { liveMicReady, ownerDeclined, selectPeer } from "./scope.js";
 import { createClient } from "matrix-js-sdk";
 import { Room, RoomEvent, BaseKeyProvider, Track } from "livekit-client";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,6 +15,8 @@ window.run = async (opts) => {
     ac,
     link,
     linkPeer,
+    livePublication,
+    granted = false,
     linkDeadline,
     ring,
     monitor,
@@ -274,19 +276,7 @@ window.run = async (opts) => {
         );
         checkpoint();
         if (!pub.isEncrypted) return void window.finish();
-        if (opts.live) {
-          const { allowed, peer } = selectPeer(
-            session.memberships, [...lk.remoteParticipants.values()],
-            { owner, userId, deviceId },
-          );
-          if (!notificationId || !ready || !check() || !session.isJoined() ||
-              room.getJoinRule() !== "invite" || !lk.isE2EEEnabled ||
-              !allowed || !peer || peer.identity !== linkPeer ||
-              !room.getJoinedMembers().some((m) => m.userId === owner) ||
-              ownerDeclined(room, owner, notificationId))
-            return void window.finish();
-          await window.linkLive();
-        }
+        if (opts.live) livePublication = pub;
         await report("audio link encrypted");
         return;
       }
@@ -393,6 +383,16 @@ window.run = async (opts) => {
         const mic = mics[0];
         if (mic && !mic.isSubscribed) mic.setSubscribed(true);
         link?.setSource(mic?.isMuted ? null : mic?.track?.mediaStreamTrack);
+        if (opts.live && livePublication && !granted && liveMicReady(mic)) {
+          if (!notificationId || !livePublication.isEncrypted ||
+              ownerDeclined(room, owner, notificationId))
+            return void window.finish();
+          granted = true;
+          void window.linkLive().then(
+            () => report("live microphone ready"),
+            () => window.finish(),
+          );
+        }
       } else {
         for (const pub of p.audioTrackPublications.values())
           if (pub.isEncrypted && !pub.isSubscribed) pub.setSubscribed(true);

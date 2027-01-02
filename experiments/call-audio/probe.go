@@ -29,6 +29,8 @@ type ProbeInput struct {
 
 // Only fixed status values and counters cross back into the bridge.
 type ProbeResult struct {
+	Stop                                string
+	MediaMS                             int64
 	Stage                               string
 	Accepted, Offer, Connected          bool
 	Sent, Received, RemoteICE, LocalICE int
@@ -255,6 +257,7 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		return
 	}
 	defer pc.Close()
+	var connectedAt time.Time
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var track *webrtc.TrackLocalStaticSample
@@ -283,6 +286,15 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 		}
 	}()
 	if live != nil {
+		defer func() {
+			if !connectedAt.IsZero() {
+				r.MediaMS = time.Since(connectedAt).Milliseconds()
+			}
+			if ctx.Err() == context.DeadlineExceeded {
+				live.mark("timer")
+			}
+			r.Stop = live.stopped()
+		}()
 		live.bind(pc, cancel)
 		defer func() { r.Received = int(live.received.Load()); r.Sent = int(live.sent.Load()) }()
 	} else {
@@ -318,6 +330,7 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 	})
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		if live != nil && (s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateDisconnected) {
+			live.mark("ice_lost")
 			cancel()
 		}
 		if s == webrtc.PeerConnectionStateConnected {
@@ -329,6 +342,7 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 	})
 	if live != nil {
 		if ctx.Err() != nil || !live.handshake(true) {
+			live.mark("handshake")
 			return
 		}
 		live.relay(ctx, cancel, audio)
@@ -379,6 +393,9 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 			return
 		case <-connected:
 			if live != nil {
+				if connectedAt.IsZero() {
+					connectedAt = time.Now()
+				}
 				live.active.Store(true)
 				r.Connected = true
 				r.Stage = "audio"
@@ -406,6 +423,9 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 			r.LocalICE++
 		case raw, ok := <-incoming:
 			if !ok {
+				if live != nil {
+					live.mark("ws_closed")
+				}
 				return
 			}
 			var e probeEvent
@@ -420,7 +440,15 @@ func runPeer(ctx context.Context, ws *websocket.Conn, peer int64, cfg webrtc.Con
 				continue
 			}
 			switch e.Notification {
-			case "hungup", "closed-conversation", "conversation-closed", "participant-added", "participant-joined":
+			case "hungup", "closed-conversation", "conversation-closed":
+				if live != nil {
+					live.mark("max_hangup")
+				}
+				return
+			case "participant-added", "participant-joined":
+				if live != nil {
+					live.mark("roster_changed")
+				}
 				return
 			case "registered-peer", "transmitted-data":
 			default:

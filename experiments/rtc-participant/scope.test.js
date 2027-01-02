@@ -42,3 +42,16 @@ test("stop on another member or device", () => {
     );
   }
 });
+
+test("live relay waits for an active, unmuted encrypted microphone", async () => {
+  const { liveMicReady } = await import("./scope.js");
+  const src = { kind: "audio", readyState: "live", enabled: true, muted: false };
+  const pub = { isEncrypted: true, isSubscribed: true, isMuted: false,
+    track: { mediaStreamTrack: src } };
+  assert.ok(liveMicReady(pub));
+  for (const patch of [{ isEncrypted: false }, { isSubscribed: false },
+    { isMuted: true }, { track: null }])
+    assert.equal(liveMicReady({ ...pub, ...patch }), false);
+  for (const patch of [{ muted: true }, { enabled: false }, { readyState: "ended" }])
+    assert.equal(liveMicReady({ ...pub, track: { mediaStreamTrack: { ...src, ...patch } } }), false);
+});

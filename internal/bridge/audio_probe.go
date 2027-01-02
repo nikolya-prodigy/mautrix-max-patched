@@ -28,12 +28,19 @@ type audioSecrets struct {
 	TurnPassword string `json:"trnp"`
 }
 type audioReport struct {
+	Stop                                string
+	MediaMS                             int64
 	Stage                               string
 	Accepted, Offer, Connected          bool
 	LocalICE, RemoteICE, Sent, Received int
 }
 
 func (r audioReport) valid() bool {
+	switch r.Stop {
+	case "", "timer", "link_timeout", "link_eof", "oversize", "link_write", "link_frame", "track_write", "track_end", "extra_track", "ice_lost", "handshake", "ws_closed", "max_hangup", "roster_changed":
+	default:
+		return false
+	}
 	switch r.Stage {
 	case "endpoint", "tone", "dial", "hello", "identity", "turn", "setup", "accept", "waiting", "binding", "unexpected_peer", "unbound", "invalid", "offer", "answer", "ice", "audio", "complete":
 		return true
@@ -88,7 +95,7 @@ func prepareAudioProbe(p *pendingCall, vcp string) func(context.Context) error {
 			callProbeLog.Print("audio=interrupted")
 			return false
 		}
-		callProbeLog.Printf("audio=%s accepted=%t offer=%t connected=%t local=%d remote=%d sent=%d received=%d", r.Stage, r.Accepted, r.Offer, r.Connected, r.LocalICE, r.RemoteICE, r.Sent, r.Received)
+		callProbeLog.Printf("audio=%s accepted=%t offer=%t connected=%t local=%d remote=%d sent=%d received=%d media_ms=%d stop=%s", r.Stage, r.Accepted, r.Offer, r.Connected, r.LocalICE, r.RemoteICE, r.Sent, r.Received, r.MediaMS, r.Stop)
 		return r.Accepted || r.Connected
 	})
 }

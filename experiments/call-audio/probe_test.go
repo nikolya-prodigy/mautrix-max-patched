@@ -176,7 +176,64 @@ func checkIncoming(t *testing.T, voice bool) {
 		cancel()
 	}
 	res := <-result
+	if voice && (res.Stop != "link_eof" || res.MediaMS < 200) {
+		t.Fatalf("missing live reason: %+v", res)
+	}
 	if !res.Accepted || !res.Connected || !res.Offer || res.Sent < 5 || res.Received < 5 || heard.Load() < 5 {
 		t.Fatalf("probe %+v received=%d", res, heard.Load())
+	}
+}
+
+func TestLiveEmptyRTP(t *testing.T) {
+	l := &livePipe{}
+	l.active.Store(true)
+	if err := l.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, Padding: true}}); err != nil || l.received.Load() != 0 || l.stopped() != "" {
+		t.Fatal("padding ended call")
+	}
+}
+func TestLiveRequiresController(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	live := &livePipe{Conn: a}
+	go func() {
+		var v [1]byte
+		if _, err := io.ReadFull(b, v[:]); err == nil {
+			b.Write([]byte{'N'})
+		}
+	}()
+	if live.handshake(true) {
+		t.Fatal("unexpected permission")
+	}
+}
+
+// Exercise both heartbeat readers while there is no speech. An idle link must
+// survive several read deadlines and end when the other process disappears.
+func TestSilentLiveRelay(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 11*time.Second)
+	defer cancel()
+	first := &livePipe{Conn: a}
+	second := &livePipe{Conn: b}
+	first.relay(ctx, cancel, nil)
+	second.relay(ctx, cancel, nil)
+	select {
+	case <-ctx.Done():
+		t.Fatalf("early stop %s %s", first.stopped(), second.stopped())
+	case <-time.After(8 * time.Second):
+	}
+	b.Close()
+	select {
+	case <-ctx.Done():
+		if ctx.Err() == context.DeadlineExceeded {
+			t.Fatal("EOF didn't stop relay")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("delayed stop")
 	}
 }

@@ -58,8 +58,8 @@ try {
     const sink = ac.createGain();
     sink.gain.value = 0;
     analyser.connect(sink).connect(ac.destination);
-    for (let i = 0; i < 60; i++) {
-      if (i === 40) link.setSource(null);
+    for (let i = 0; i < (window.linkLive ? 240 : 60); i++) {
+      if (i === (window.linkLive ? 210 : 40)) link.setSource(null);
       await new Promise((r) => setTimeout(r, 50));
       analyser.getFloatFrequencyData(data);
       peak = Math.max(peak, ...data);
@@ -83,7 +83,7 @@ try {
 console.log(outcome, counts);
 if (echo) {
   assert.ok(!outcome.failed && outcome.echo >= 2 && outcome.voice === 0);
-  assert.ok(counts?.sent > 60 && counts.received > 60);
+  assert.ok(counts?.sent > 450 && counts.received > 450);
 } else {
   assert.ok(!outcome.failed && outcome.voice >= 2 && outcome.echo === 0);
   assert.ok(counts?.reference > 60 && counts.loop === 0 && counts.active < 250);

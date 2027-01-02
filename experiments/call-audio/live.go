@@ -60,10 +60,31 @@ type livePipe struct {
 	active         atomic.Bool
 	bound          atomic.Bool
 	sent, received atomic.Int32
+	reason         atomic.Pointer[string]
 }
 
+func (l *livePipe) mark(reason string) {
+	l.reason.CompareAndSwap(nil, &reason)
+}
+func (l *livePipe) stopped() string {
+	if s := l.reason.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+func (l *livePipe) readError(err error) {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		l.mark("link_timeout")
+	} else {
+		l.mark("link_eof")
+	}
+}
 func (l *livePipe) handshake(server bool) bool {
-	if l.SetDeadline(time.Now().Add(3*time.Second)) != nil {
+	wait := 3 * time.Second
+	if !server {
+		wait = 12 * time.Second
+	}
+	if l.SetDeadline(time.Now().Add(wait)) != nil {
 		return false
 	}
 	var b [1]byte
@@ -90,7 +111,12 @@ func (l *livePipe) WriteRTP(p *rtp.Packet) error {
 		return nil
 	}
 	n := len(p.Payload)
-	if n == 0 || n > maxOpus {
+	// An RTP padding-only packet carries no Opus and is not a hangup.
+	if n == 0 {
+		return nil
+	}
+	if n > maxOpus {
+		l.mark("oversize")
 		return errors.New("invalid opus size")
 	}
 	var b [9 + maxOpus]byte
@@ -102,6 +128,7 @@ func (l *livePipe) WriteRTP(p *rtp.Packet) error {
 	binary.BigEndian.PutUint32(b[5:9], p.Timestamp)
 	copy(b[9:], p.Payload)
 	if err := l.write(b[:9+n]); err != nil {
+		l.mark("link_write")
 		return err
 	}
 	l.received.Add(1)
@@ -126,6 +153,7 @@ func (l *livePipe) relay(ctx context.Context, cancel context.CancelFunc, out *we
 				return
 			case <-tick.C:
 				if l.write([]byte{0, 0}) != nil {
+					l.mark("link_write")
 					return
 				}
 			}
@@ -136,9 +164,11 @@ func (l *livePipe) relay(ctx context.Context, cancel context.CancelFunc, out *we
 		var b [9 + maxOpus]byte
 		for ctx.Err() == nil {
 			if l.SetReadDeadline(time.Now().Add(2500*time.Millisecond)) != nil {
+				l.mark("link_eof")
 				return
 			}
 			if _, err := io.ReadFull(l, b[:2]); err != nil {
+				l.readError(err)
 				return
 			}
 			n := int(binary.BigEndian.Uint16(b[:2]))
@@ -146,9 +176,15 @@ func (l *livePipe) relay(ctx context.Context, cancel context.CancelFunc, out *we
 				continue
 			}
 			if n > maxOpus {
+				l.mark("link_frame")
 				return
 			}
-			if _, err := io.ReadFull(l, b[2:9+n]); err != nil || b[2] > 1 {
+			if _, err := io.ReadFull(l, b[2:9+n]); err != nil {
+				l.readError(err)
+				return
+			}
+			if b[2] > 1 {
+				l.mark("link_frame")
 				return
 			}
 			if !l.active.Load() {
@@ -156,6 +192,7 @@ func (l *livePipe) relay(ctx context.Context, cancel context.CancelFunc, out *we
 			}
 			p := &rtp.Packet{Header: rtp.Header{Version: 2, Marker: b[2] == 1, SequenceNumber: binary.BigEndian.Uint16(b[3:5]), Timestamp: binary.BigEndian.Uint32(b[5:9])}, Payload: b[9 : 9+n]}
 			if out.WriteRTP(p) != nil {
+				l.mark("track_write")
 				return
 			}
 			l.sent.Add(1)
@@ -167,6 +204,9 @@ func (l *livePipe) bind(pc *webrtc.PeerConnection, cancel context.CancelFunc) {
 		defer cancel()
 		if t.Kind() == webrtc.RTPCodecTypeAudio && l.bound.CompareAndSwap(false, true) {
 			_ = relayOpus(t, l)
+			l.mark("track_end")
+		} else {
+			l.mark("extra_track")
 		}
 	})
 }

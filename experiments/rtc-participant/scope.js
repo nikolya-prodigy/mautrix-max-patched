@@ -47,3 +47,11 @@ export function ownerDeclined(room, owner, notificationId) {
   if (indexed?.getRelations().some(matches)) return true;
   return matches(room._unstable_getKeyedStickyEvent?.(owner, type, notificationId));
 }
+
+// A MatrixRTC membership may precede the microphone subscription.
+export function liveMicReady(mic) {
+  const track = mic?.track?.mediaStreamTrack;
+  return !!(mic?.isEncrypted && mic.isSubscribed && !mic.isMuted &&
+    track?.kind === "audio" && track.readyState === "live" &&
+    track.enabled && !track.muted);
+}
